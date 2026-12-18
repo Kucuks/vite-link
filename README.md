@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/vite-link"><img alt="npm version" src="https://img.shields.io/npm/v/vite-link?color=646cff"></a>
   <a href="https://www.npmjs.com/package/vite-link"><img alt="npm downloads" src="https://img.shields.io/npm/dw/vite-link?color=646cff"></a>
   <a href="https://github.com/Kucuks/vite-link/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Kucuks/vite-link/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Node.js support" src="https://img.shields.io/badge/Node.js-26.11.1-339933?logo=nodedotjs&logoColor=white">
+  <img alt="Node.js support" src="https://img.shields.io/badge/Node.js-%3E%3D22.12.0-339933?logo=nodedotjs&logoColor=white">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
@@ -28,14 +28,14 @@ Nest is the first bundled adapter, exposed as `vite-link/nest`; it is not a core
 
 ## Highlights
 
-|     | Capability            | Vite Link behavior                                                           |
-| --- | --------------------- | ---------------------------------------------------------------------------- |
-| ⚡  | Node builds           | Vite 8/Rolldown SSR builds with executable CommonJS or ESM output            |
-| 🔁  | Development lifecycle | Build, start, gracefully stop, and restart a managed Node child process      |
-| 🧩  | Framework adapters    | Optional transforms, defaults, and diagnostics outside the neutral core      |
-| 🩺  | Early feedback        | Optional TypeScript checks and actionable configuration/source diagnostics   |
-| 📦  | Backend pipelines     | Asset copying/watching, metadata commands, and dependency externalization    |
-| 🔒  | Safety                | Bounded concurrency, restart backpressure, path checks, and symlink defenses |
+|     | Capability            | Vite Link behavior                                                                                |
+| --- | --------------------- | ------------------------------------------------------------------------------------------------- |
+| ⚡  | Rust-first builds     | Vite 8/Rolldown SSR builds with Rust `resolve.alias`, static externals, and Hybrid Oxc decorators |
+| 🔁  | Development lifecycle | Build, start, `.env*` hot restart, gracefully stop, and restart a managed Node child process      |
+| 🧩  | Framework adapters    | Optional transforms, custom TS transformers (`@nestjs/swagger`), and diagnostics outside core     |
+| 🩺  | Early feedback        | Single-pass Oxc diagnostics (`text`/`json`/`sarif`), `doctor`, and parallel/watch type checking   |
+| 📦  | Backend pipelines     | Multi-entry builds, incremental asset copy/watch, metadata commands, and smart externalization    |
+| 🔒  | Safety                | Bounded concurrency, restart backpressure, `outDir` root guard, path checks, and symlink defenses |
 
 ## Why Vite Link?
 
@@ -70,6 +70,13 @@ For a new project, install Vite Link with its tested peer versions:
 
 ```bash
 npm install --save-dev vite-link vite@^8.2.2 typescript@^6.0.3
+```
+
+Or scaffold a starter `vite.config.ts` and verify your environment right away:
+
+```bash
+npx vite-link init
+npx vite-link doctor
 ```
 
 An existing project can keep any Vite and TypeScript versions from the [supported ranges](#compatibility).
@@ -133,7 +140,7 @@ npm run dev
 
 The first successful build starts the application. Initial build errors leave the watcher active, later build errors keep the last successful child running, and a successful rebuild gracefully replaces the child.
 
-The Nest adapter lowers legacy decorators, emits configured decorator metadata, keeps Nest runtime packages external, and warns about unsafe type-only constructor injection. A complete consumer project is available in [`examples/basic-nest`](examples/basic-nest).
+The Nest adapter uses a **Hybrid Rust Oxc** pipeline by default (`compiler: 'hybrid' | 'ts' | 'oxc'`): standard decorated modules compile in parallel Rust with shared runtime helpers, while local `type`/`enum`/`namespace` alias files use a targeted SHA-1 cached TypeScript fallback (or Oxc-AST local alias rewriting for TypeScript 7). Custom TypeScript transformers such as `@nestjs/swagger/plugin` or `@nestjs/graphql/plugin` are supported via `nest({ transformers: { before: [...] } })`. A complete consumer project is available in [`examples/basic-nest`](examples/basic-nest).
 
 ### Framework-neutral Node.js
 
@@ -213,6 +220,13 @@ The managed runtime prefers an IPC shutdown handshake. Applications that do not 
 
 All commands accept `--root`, `--config`, `--mode`, `--strict`, `--verbose`, `--silent`, and `--no-clear`.
 
+Common command-specific flags:
+
+- `vite-link dev`: `-p, --port <port>`, `--entry <name>`, `--inspect [host:port]`, `--inspect-brk [host:port]`, `--no-typecheck`
+- `vite-link build`: `--parallel`, `--format <cjs|esm|auto>`, `--out-dir <path>`, `--sourcemap [mode]`, `--minify [engine]`, `--no-typecheck`
+- `vite-link diagnostics`: `--format <text|json|sarif>`, `--fail-on <info|warn|error|fatal>`
+- `vite-link doctor`: `--format <text|json>`, `--fail-on <info|warn|error|fatal>`
+
 Direct `vite build` also works and runs the Vite plugins and asset close hook. Prefer `vite-link build` when you want the complete managed diagnostics, type-check, metadata, validation, and asset pipeline.
 
 ## Configuration
@@ -221,17 +235,19 @@ Configuration stays in `vite.config.ts`; Vite Link does not introduce a second c
 
 ```ts
 viteLink({
-  entry: 'src/main.ts',
+  entry: { main: 'src/main.ts', worker: 'src/worker.ts' }, // or a single string: 'src/main.ts'
   tsconfig: 'tsconfig.build.json',
-  build: { format: 'cjs', outDir: 'dist', sourcemap: true },
-  dev: { debounce: 80, gracefulTimeout: 5_000 },
+  build: { format: 'cjs', outDir: 'dist', sourcemap: true, target: 'node22' },
+  dev: { entry: 'main', debounce: 80, gracefulTimeout: 5_000, watchEnv: true, killTree: true },
+  typecheck: { dev: 'async', build: 'parallel' },
+  diagnostics: { enabled: true, rules: { DYNAMIC_IMPORT_NON_LITERAL: 'off' } },
   assets: [{ include: 'src/views/**/*', base: 'src', restart: false }],
   external: { noExternal: ['a-package-that-must-be-bundled'] },
   metadata: { commands: ['npm run generate:openapi'], watch: true },
 })
 ```
 
-See the [configuration reference](docs/CONFIGURATION.md) for every option and default. The build output directory must remain inside the project root; parent escapes and symlink escapes are rejected before Vite can empty or write it.
+See the [configuration reference](docs/CONFIGURATION.md) for every option and default. The build output directory must stay strictly inside the project root (neither `.` nor containing `sourceRoot`); parent escapes and symlink escapes are rejected before Vite can empty or write it.
 
 ## Public entry points
 
@@ -251,7 +267,11 @@ The supported public surface is limited to these entry points. Framework package
 | `viteLink(options)`                                  | `vite-link`, `vite-link/plugin`  | Create the framework-neutral Vite plugin set                       |
 | `defineViteLinkConfig(options)`                      | `vite-link`, `vite-link/plugin`  | Type a reusable Vite Link options object                           |
 | `build(options)` / `startDevSession(options)`        | `vite-link`                      | Programmatically run production builds or managed dev sessions     |
+| `init(options)` / `doctor(options)`                  | `vite-link`                      | Programmatically scaffold config or run environment health checks  |
+| `resolveViteLinkConfig(options)`                     | `vite-link`                      | Resolve normalized Vite Link configuration                         |
 | `runDiagnostics(...)` / `formatDiagnostics(...)`     | `vite-link`                      | Programmatically run and format (`text`/`json`/`sarif`) checks     |
+| `reportDiagnostics(...)` / `shouldFailDiagnostics`   | `vite-link`                      | Print diagnostic reports and evaluate severity thresholds          |
+| `runMetadataGenerators(config)`                      | `vite-link`                      | Execute configured metadata generator commands                     |
 | `nest(options)`                                      | `vite-link/nest`                 | Create the core plugin with Hybrid Rust Oxc Nest transforms        |
 | `defineNestViteLinkConfig(options)`                  | `vite-link/nest`                 | Apply Nest defaults without constructing plugins immediately       |
 | `runManagedBootstrap(factory, options?)`             | `vite-link`, `vite-link/runtime` | Advertise IPC readiness and close application resources on restart |
@@ -327,6 +347,7 @@ The repository includes a reproducible comparison that builds and runs matched g
 
 ```bash
 npm run perf:compare:nest -- --output performance-nest-comparison.json
+npm run perf:compare:nest -- --builder swc --parallel-build --output performance-nest-swc.json
 ```
 
 The generated report records tool versions, workload, platform, repetitions, variability, output sizes, and readiness timings. Development readiness includes asynchronous type checking for Vite Link and blocking compiler checking for Nest watch, so it is not an equal type-check latency comparison. HTTP samples check runtime parity only. Compare results from the same workload and environment; build, restart, and application readiness are separate measurements.

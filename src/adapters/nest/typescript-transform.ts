@@ -5,6 +5,7 @@ import { resolveViteLinkConfig } from '../../config/defaults'
 import { getCompilerOptions } from '../../core/tsconfig'
 import type { ResolvedViteLinkConfig, ViteLinkOptions } from '../../types'
 import {
+  collectEntryIds,
   createNestEntryReflectPlugin,
   isResolvedConfig,
   maybePrependReflectMetadata,
@@ -81,8 +82,7 @@ export function createNestTypeScriptTransformPlugin(
     const config = await resolved
     resolvedConfig = config
     diskCacheDir = useCache ? resolveDiskTransformCacheDir(config.root) : undefined
-    entryIds = new Set(Object.values(config.entries).map(normalizeNestId))
-    entryIds.add(normalizeNestId(config.entry))
+    entryIds = collectEntryIds(config)
     entryBasenames = new Set([...entryIds].map((id) => basename(id)))
     return config
   }

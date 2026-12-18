@@ -55,7 +55,25 @@ export async function startDevSession(options: CliGlobalOptions = {}): Promise<D
 
   const protectedOutputs = new Set([resolveDevEmittedEntry(config)])
   const runner = new ChildRunner(config)
-  const restarter = new RestartController(config.dev.debounce, async () => runner.restart())
+  const observeApplicationReady = () => {
+    void runner.applicationReady.then(
+      () => settleApplicationReady(),
+      (error: unknown) => {
+        if (
+          !closed &&
+          error instanceof Error &&
+          error.message === 'Application stopped before reporting readiness'
+        ) {
+          return
+        }
+        settleApplicationReady(error instanceof Error ? error : new Error(String(error)))
+      },
+    )
+  }
+  const restarter = new RestartController(config.dev.debounce, async () => {
+    await runner.restart()
+    if (!closed) observeApplicationReady()
+  })
   const previousNodeEnv = process.env.NODE_ENV
   let nodeEnvChanged = false
   let typecheck: ReturnType<typeof startTypecheckWatcher>
@@ -116,11 +134,7 @@ export async function startDevSession(options: CliGlobalOptions = {}): Promise<D
       try {
         runner.start()
         settleReady()
-        void runner.applicationReady.then(
-          () => settleApplicationReady(),
-          (error: unknown) =>
-            settleApplicationReady(error instanceof Error ? error : new Error(String(error))),
-        )
+        observeApplicationReady()
       } catch (error) {
         const startupError = error instanceof Error ? error : new Error(String(error))
         settleReady(startupError)
@@ -278,13 +292,9 @@ interface ViteWatcher {
   on: (event: 'event', cb: (event: { code: string; error?: unknown }) => void) => void
   close: () => Promise<void>
 }
-
 function isRolldownWatcher(value: unknown): value is ViteWatcher {
   return value !== null && typeof value === 'object' && 'on' in value && 'close' in value
 }
-
 function resolveDevNodeEnv(configured: string | undefined, inherited: string | undefined): string {
-  if (configured) return configured
-  if (inherited && inherited !== 'production') return inherited
-  return 'development'
+  return configured ?? (inherited && inherited !== 'production' ? inherited : 'development')
 }

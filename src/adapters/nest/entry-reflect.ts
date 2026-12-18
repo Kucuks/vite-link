@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import { resolveViteLinkConfig } from '../../config/defaults'
@@ -27,8 +28,7 @@ export function createNestEntryReflectPlugin(
       viteMode ?? 'production',
     )
     const config = await resolved
-    entryIds = new Set(Object.values(config.entries).map(normalizeNestId))
-    entryIds.add(normalizeNestId(config.entry))
+    entryIds = collectEntryIds(config)
     entryBasenames = new Set([...entryIds].map((id) => basename(id)))
   }
 
@@ -90,6 +90,19 @@ export function hasReflectMetadataFirst(code: string): boolean {
   if (reflectIndex === -1) return false
   const firstImportIndex = code.search(FIRST_IMPORT_OR_REQUIRE_RE)
   return firstImportIndex === -1 || reflectIndex <= firstImportIndex
+}
+
+export function collectEntryIds(config: ResolvedViteLinkConfig): Set<string> {
+  const ids = new Set<string>()
+  for (const entry of [config.entry, ...Object.values(config.entries)]) {
+    ids.add(normalizeNestId(entry))
+    try {
+      ids.add(normalizeNestId(realpathSync(entry)))
+    } catch {
+      // Entry may not exist yet during config resolution.
+    }
+  }
+  return ids
 }
 
 export function normalizeNestId(id: string): string {

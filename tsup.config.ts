@@ -20,4 +20,9 @@ export default defineConfig({
     return { js: format === 'cjs' ? '.cjs' : '.js' }
   },
   external: ['vite', 'typescript', /^rolldown(?:\/|$)/],
+  esbuildOptions(options, context) {
+    if (context.format === 'cjs') {
+      options.sourcesContent = false
+    }
+  },
 })

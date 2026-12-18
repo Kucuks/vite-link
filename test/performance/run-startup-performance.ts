@@ -60,7 +60,8 @@ try {
     }),
   )
   const plugin = createNestTypeScriptTransformPlugin(config)
-  const hook = plugin.transform
+  const rawHook = plugin.transform
+  const hook = typeof rawHook === 'function' ? rawHook : rawHook?.handler
   if (typeof hook !== 'function') throw new Error('Expected transform hook')
   const metrics: Record<string, unknown> = {}
   const outcomes: Record<string, unknown> = {}
@@ -120,9 +121,15 @@ try {
     metrics,
     outcomes,
   }
-  const output = process.argv[2]
+  const output = readOutputPath()
   if (output) await writeFile(resolve(output), JSON.stringify(result, null, 2) + '\n')
   console.log(JSON.stringify(result, null, 2))
 } finally {
   await rm(root, { recursive: true, force: true })
+}
+
+function readOutputPath(): string | undefined {
+  const index = process.argv.indexOf('--output')
+  if (index !== -1) return process.argv[index + 1]
+  return process.argv.slice(2).find((value) => !value.startsWith('-'))
 }

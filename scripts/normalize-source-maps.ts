@@ -1,4 +1,4 @@
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -68,7 +68,19 @@ async function normalizeBuildMaps(directory: string, projectRoot: string): Promi
   }
 }
 
+async function removeUnusedCliArtifacts(distDir: string): Promise<void> {
+  const unused = [
+    join(distDir, 'cli', 'bin.cjs'),
+    join(distDir, 'cli', 'bin.cjs.map'),
+    join(distDir, 'cli', 'bin.d.ts'),
+    join(distDir, 'cli', 'bin.d.cts'),
+  ]
+  await Promise.all(unused.map((file) => rm(file, { force: true })))
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const projectRoot = resolve(import.meta.dirname, '..')
-  await normalizeBuildMaps(join(projectRoot, 'dist'), projectRoot)
+  const distDir = join(projectRoot, 'dist')
+  await removeUnusedCliArtifacts(distDir)
+  await normalizeBuildMaps(distDir, projectRoot)
 }

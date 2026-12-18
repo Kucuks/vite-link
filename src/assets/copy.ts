@@ -1,14 +1,26 @@
-import type { Stats } from 'node:fs'
-import { copyFile, lstat, realpath, rm } from 'node:fs/promises'
+import { constants as fsConstants, type Stats } from 'node:fs'
+import { copyFile, rm } from 'node:fs/promises'
+import { availableParallelism } from 'node:os'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
-import fg from 'fast-glob'
 import type { AssetPattern, ResolvedViteLinkConfig } from '../types'
 import { mapConcurrent } from '../core/concurrency'
-import { ensureDir, fileExists, toPosixPath } from '../core/fs'
+import { fileExists, toPosixPath } from '../core/fs'
 import { isExcludedByGlob, matchesGlobPattern } from '../core/glob'
+import { isOutside } from '../core/path-safety'
+import {
+  assertNotProtectedOutput,
+  assertRealAssetSourceContained,
+  assertRealAssetTargetContained,
+  createAssetBoundaryCache,
+  normalizeProtectedOutputs,
+  normalizeTargetKey,
+} from './boundary'
+
+const ASSET_COPY_FLAGS = process.platform === 'win32' ? 0 : fsConstants.COPYFILE_FICLONE
 
 export interface AssetCopyResult {
   copied: number
+  skipped: number
   removed: number
   files: string[]
 }
@@ -17,58 +29,76 @@ export async function copyAssets(
   config: ResolvedViteLinkConfig,
   protectedOutputs: ReadonlySet<string> = collectEmittedOutputPaths(config),
 ): Promise<AssetCopyResult> {
-  if (config.assets.length === 0) return { copied: 0, removed: 0, files: [] }
+  if (config.assets.length === 0) return { copied: 0, skipped: 0, removed: 0, files: [] }
 
-  const tasks: Array<{ source: string; target: string; outDir: string }> = []
+  const tasks: Array<{ source: string; target: string; outDir: string; stat?: Stats }> = []
   const targetOwners = new Map<string, string>()
   const protectedTargets = normalizeProtectedOutputs(protectedOutputs)
 
   const matchedGroups = await Promise.all(
     config.assets.map(async (pattern) => ({
       pattern,
-      matches: await matchAssetFiles(config.root, pattern),
+      matches: await matchAssetFiles(config, pattern),
     })),
   )
 
   for (const { pattern, matches } of matchedGroups) {
-    for (const file of matches) {
+    for (const match of matches) {
       const { target, outDir } = resolveAssetMapping(
         config.root,
         config.build.outDir,
         pattern,
-        file,
+        match.path,
       )
       const targetKey = normalizeTargetKey(target)
       assertNotProtectedOutput(protectedTargets, target)
       const previous = targetOwners.get(targetKey)
-      if (previous && previous !== file) {
-        throw new Error(`Asset target collision: ${previous} and ${file} both map to ${target}`)
+      if (previous && previous !== match.path) {
+        throw new Error(
+          `Asset target collision: ${previous} and ${match.path} both map to ${target}`,
+        )
       }
       if (previous) continue
-      targetOwners.set(targetKey, file)
-      tasks.push({ source: file, target, outDir })
+      targetOwners.set(targetKey, match.path)
+      tasks.push({
+        source: match.path,
+        target,
+        outDir,
+        ...(match.stats ? { stat: match.stats } : {}),
+      })
     }
   }
 
-  if (tasks.length === 0) return { copied: 0, removed: 0, files: [] }
+  if (tasks.length === 0) return { copied: 0, skipped: 0, removed: 0, files: [] }
 
   const boundaryCache = createAssetBoundaryCache(config.root)
+  let copied = 0
+  let skipped = 0
   const files = await mapConcurrent(
     tasks,
-    ASSET_COPY_CONCURRENCY,
-    async ({ source, target, outDir }) => {
-      const [sourceStat, targetStat] = await Promise.all([
-        assertRealAssetSourceContained(config.root, source, boundaryCache),
-        assertRealAssetTargetContained(config.root, outDir, target, boundaryCache),
-      ])
+    getAssetCopyConcurrency(),
+    async ({ source, target, outDir, stat }) => {
+      const sourceStat =
+        stat && !stat.isSymbolicLink() && boundaryCache.verifiedSourceDirs.has(dirname(source))
+          ? stat
+          : await assertRealAssetSourceContained(config.root, source, boundaryCache, stat)
+      const targetStat = await assertRealAssetTargetContained(
+        config.root,
+        outDir,
+        target,
+        boundaryCache,
+      )
       if (shouldCopyAsset(sourceStat, targetStat)) {
-        await copyFile(source, target)
+        await copyFile(source, target, ASSET_COPY_FLAGS)
+        copied += 1
+      } else {
+        skipped += 1
       }
       return target
     },
   )
 
-  return { copied: files.length, removed: 0, files }
+  return { copied, skipped, removed: 0, files }
 }
 
 export async function copyChangedAsset(
@@ -89,17 +119,17 @@ export async function copyChangedAsset(
   assertNotProtectedOutput(normalizeProtectedOutputs(protectedOutputs), target)
   if (await fileExists(absolute)) {
     await assertRealAssetSourceContained(config.root, absolute)
-    await ensureDir(dirname(target))
     await assertRealAssetTargetContained(config.root, outDir, target)
-    await copyFile(absolute, target)
+    await copyFile(absolute, target, ASSET_COPY_FLAGS)
     return { copied: true, removed: false, restart: pattern.restart ?? false, target }
   }
 
   if (await fileExists(target)) {
     await assertRealAssetTargetContained(config.root, outDir, target)
     await rm(target, { force: true })
+    return { copied: false, removed: true, restart: pattern.restart ?? false, target }
   }
-  return { copied: false, removed: true, restart: pattern.restart ?? false, target }
+  return { copied: false, removed: false, restart: pattern.restart ?? false, target }
 }
 
 export function findMatchingAssetPattern(
@@ -113,25 +143,38 @@ export function findMatchingAssetPattern(
     if (isExcludedByGlob(config.root, absolute, pattern.exclude)) continue
     return pattern
   }
-
   return undefined
 }
 
-async function matchAssetFiles(root: string, pattern: AssetPattern): Promise<string[]> {
+async function matchAssetFiles(
+  config: ResolvedViteLinkConfig,
+  pattern: AssetPattern,
+): Promise<Array<{ path: string; stats?: Stats }>> {
+  const { default: fg } = await import('fast-glob')
   const include = Array.isArray(pattern.include) ? pattern.include : [pattern.include]
   const exclude = Array.isArray(pattern.exclude)
     ? pattern.exclude
     : pattern.exclude
       ? [pattern.exclude]
       : []
+  const outDirRelative = toPosixPath(
+    relative(config.root, resolve(config.root, config.build.outDir)),
+  )
+  const outDirIgnore =
+    outDirRelative && !outDirRelative.startsWith('..') ? `${outDirRelative}/**` : '**/dist/**'
 
-  return fg(include, {
-    cwd: root,
+  const entries = await fg(include, {
+    cwd: config.root,
     absolute: true,
     onlyFiles: true,
-    ignore: ['**/node_modules/**', '**/dist/**', ...exclude],
+    stats: true,
+    ignore: ['**/node_modules/**', outDirIgnore, ...exclude],
     followSymbolicLinks: false,
   })
+  return entries.map((entry) => ({
+    path: entry.path,
+    ...(entry.stats ? { stats: entry.stats } : {}),
+  }))
 }
 
 export function resolveAssetTarget(
@@ -157,8 +200,7 @@ function resolveAssetMapping(
   }
 
   const target = resolve(outDir, rel)
-  const targetRelative = relative(outDir, target)
-  if (isOutside(targetRelative)) {
+  if (isOutside(relative(outDir, target))) {
     throw new Error(`Asset target escapes its configured output directory: ${target}`)
   }
   return { target, outDir }
@@ -173,124 +215,9 @@ function inferBase(pattern: AssetPattern): string {
   return toPosixPath(clean || '.')
 }
 
-interface AssetBoundaryCache {
-  realRoot: Promise<string>
-  realSourceDirs: Map<string, Promise<string>>
-  realOutDirs: Map<string, Promise<string>>
-  verifiedTargetParents: Map<string, Promise<void>>
-}
-
-function createAssetBoundaryCache(root: string): AssetBoundaryCache {
-  return {
-    realRoot: realpath(root),
-    realSourceDirs: new Map(),
-    realOutDirs: new Map(),
-    verifiedTargetParents: new Map(),
-  }
-}
-
-async function assertRealAssetSourceContained(
-  root: string,
-  file: string,
-  cache?: AssetBoundaryCache,
-): Promise<Stats | undefined> {
-  if (!cache) {
-    const [realRoot, realFile] = await Promise.all([realpath(root), realpath(file)])
-    if (isOutside(relative(realRoot, realFile))) {
-      throw new Error(`Asset source resolves outside the project root: ${file}`)
-    }
-    return undefined
-  }
-
-  const sourceDir = dirname(file)
-  let realSourceDirPromise = cache.realSourceDirs.get(sourceDir)
-  if (!realSourceDirPromise) {
-    realSourceDirPromise = realpath(sourceDir)
-    cache.realSourceDirs.set(sourceDir, realSourceDirPromise)
-  }
-
-  const [realRoot, realSourceDir, fileStat] = await Promise.all([
-    cache.realRoot,
-    realSourceDirPromise,
-    lstat(file),
-  ])
-  if (isOutside(relative(realRoot, realSourceDir))) {
-    throw new Error(`Asset source resolves outside the project root: ${file}`)
-  }
-  if (fileStat.isSymbolicLink()) {
-    const realFile = await realpath(file)
-    if (isOutside(relative(realRoot, realFile))) {
-      throw new Error(`Asset source resolves outside the project root: ${file}`)
-    }
-  }
-  return fileStat
-}
-
-async function assertRealAssetTargetContained(
-  root: string,
-  outDir: string,
-  target: string,
-  cache?: AssetBoundaryCache,
-): Promise<Stats | undefined> {
-  if (cache) {
-    let realOutDirPromise = cache.realOutDirs.get(outDir)
-    if (!realOutDirPromise) {
-      realOutDirPromise = (async () => {
-        await ensureDir(outDir)
-        const [realRoot, realOutDir] = await Promise.all([cache.realRoot, realpath(outDir)])
-        if (isOutside(relative(realRoot, realOutDir))) {
-          throw new Error(`Asset output directory resolves outside the project root: ${outDir}`)
-        }
-        return realOutDir
-      })()
-      cache.realOutDirs.set(outDir, realOutDirPromise)
-    }
-
-    const targetParent = dirname(target)
-    const parentKey = `${outDir}\0${targetParent}`
-    let verifiedParent = cache.verifiedTargetParents.get(parentKey)
-    if (!verifiedParent) {
-      verifiedParent = (async () => {
-        const realOutDir = await realOutDirPromise
-        await ensureDir(targetParent)
-        const realTargetParent = await realpath(targetParent)
-        if (isOutside(relative(realOutDir, realTargetParent))) {
-          throw new Error(`Asset target resolves outside its output directory: ${target}`)
-        }
-      })()
-      cache.verifiedTargetParents.set(parentKey, verifiedParent)
-    }
-    await verifiedParent
-  } else {
-    await ensureDir(outDir)
-    const [realRoot, realOutDir, realTargetParent] = await Promise.all([
-      realpath(root),
-      realpath(outDir),
-      realpath(dirname(target)),
-    ])
-    if (isOutside(relative(realRoot, realOutDir))) {
-      throw new Error(`Asset output directory resolves outside the project root: ${outDir}`)
-    }
-    if (isOutside(relative(realOutDir, realTargetParent))) {
-      throw new Error(`Asset target resolves outside its output directory: ${target}`)
-    }
-  }
-
-  try {
-    const targetStat = await lstat(target)
-    if (targetStat.isSymbolicLink()) {
-      throw new Error(`Asset target must not be a symbolic link: ${target}`)
-    }
-    return targetStat
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
-    throw error
-  }
-}
-
 function shouldCopyAsset(sourceStat: Stats | undefined, targetStat: Stats | undefined): boolean {
   if (!sourceStat || !targetStat || !targetStat.isFile()) return true
-  return sourceStat.size !== targetStat.size || targetStat.mtimeMs <= sourceStat.mtimeMs
+  return sourceStat.size !== targetStat.size || targetStat.mtimeMs < sourceStat.mtimeMs
 }
 
 /** Collect the emitted entry, chunks and assets reported by a Vite build. */
@@ -299,7 +226,13 @@ export function collectEmittedOutputPaths(
   buildResult?: unknown,
 ): Set<string> {
   const outDir = resolve(config.root, config.build.outDir)
-  const paths = new Set<string>([resolve(outDir, config.build.entryFileName)])
+  const paths = new Set<string>(
+    Object.keys(config.entries).length > 1
+      ? Object.keys(config.entries).map((name) =>
+          resolve(outDir, config.build.entryFileName.replaceAll('[name]', name)),
+        )
+      : [resolve(outDir, config.build.entryFileName)],
+  )
   const results = Array.isArray(buildResult) ? buildResult : [buildResult]
   for (const result of results) {
     if (!result || typeof result !== 'object' || !('output' in result)) continue
@@ -323,26 +256,7 @@ export function collectEmittedOutputPaths(
   return paths
 }
 
-function normalizeProtectedOutputs(paths: ReadonlySet<string>): Set<string> {
-  return new Set([...paths].map((path) => normalizeTargetKey(resolve(path))))
+function getAssetCopyConcurrency(): number {
+  const parallelism = typeof availableParallelism === 'function' ? availableParallelism() : 4
+  return Math.min(64, Math.max(16, parallelism * 4))
 }
-
-function assertNotProtectedOutput(protectedTargets: ReadonlySet<string>, target: string): void {
-  if (protectedTargets.has(normalizeTargetKey(target))) {
-    throw new Error(`Asset target collision with emitted build output: ${target}`)
-  }
-}
-
-function normalizeTargetKey(target: string): string {
-  return process.platform === 'win32' ? target.toLowerCase() : target
-}
-
-function isOutside(relativePath: string): boolean {
-  return (
-    relativePath === '..' ||
-    relativePath.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) ||
-    isAbsolute(relativePath)
-  )
-}
-
-const ASSET_COPY_CONCURRENCY = 16

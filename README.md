@@ -55,14 +55,14 @@ Use Vite Link when a Node backend needs a repeatable build-and-restart boundary.
 
 ## Compatibility
 
-| Dependency | Supported      | Release evidence                                                       |
-| ---------- | -------------- | ---------------------------------------------------------------------- |
-| Node.js    | `>=26.8.1 <27` | CI runs Node 26.11.1 on Windows, macOS, and Linux                      |
-| Vite       | `>=8.0.0 <9`   | Packed consumers cover `8.0.0` and `8.2.2`                             |
-| TypeScript | `>=5.6.0 <7`   | Packed consumers cover `5.6.3`, `5.7.3`, `5.8.3`, `5.9.3`, and `6.0.3` |
-| Modules    | CommonJS/ESM   | Both package entry points and built application output are verified    |
+| Dependency | Supported    | Release evidence                                                        |
+| ---------- | ------------ | ----------------------------------------------------------------------- |
+| Node.js    | `>=22.12.0`  | CI runs Node 22 LTS, 24 LTS, and 26 LTS across Linux/macOS/Windows      |
+| Vite       | `>=8.0.0 <9` | Packed consumers cover `8.0.0` and `8.2.2`                              |
+| TypeScript | `>=5.6.0 <8` | Packed consumers cover `5.6.3`–`6.0.3`; Oxc-first pipeline unlocks TS 7 |
+| Modules    | CommonJS/ESM | Both package entry points and built application output are verified     |
 
-The `0.1.x` release line is pinned to Vite `8.2.2` and TypeScript `6.0.3`. TypeScript 7 is not supported yet because [its 7.0 release does not ship a programmatic compiler API](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/), which adapter transforms and source diagnostics require.
+Core config resolution, source diagnostics, and the default Hybrid Rust Oxc Nest transform run without requiring the TypeScript programmatic compiler API on standard decorated modules, keeping TypeScript 5.6–7.x compatible while falling back to TypeScript or Oxc primitive-alias rewriting for local type/enum aliases.
 
 ## Quick start
 
@@ -204,12 +204,14 @@ The managed runtime prefers an IPC shutdown handshake. Applications that do not 
 
 | Command                 | What it does                                                            | Use it when                                           |
 | ----------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------- |
-| `vite-link dev`         | Watches builds and configured assets/metadata; owns child restarts      | Running the backend locally                           |
-| `vite-link build`       | Runs diagnostics, type checking, build validation, metadata, and assets | Producing release output                              |
-| `vite-link diagnostics` | Reports configuration and source-level risks without building           | Auditing or debugging a project                       |
+| `vite-link dev`         | Watches builds, `.env*`, assets, and metadata; owns child restarts      | Running the backend locally (`--port`, `--inspect`)   |
+| `vite-link build`       | Runs diagnostics, type checking, build validation, assets, and metadata | Producing release output (`--parallel`, `--format`)   |
+| `vite-link diagnostics` | Reports configuration and source-level risks (`text`, `json`, `sarif`)  | Auditing or CI code scanning                          |
 | `vite-link metadata`    | Runs only explicitly configured metadata commands                       | Regenerating OpenAPI, GraphQL, ORM, or similar output |
+| `vite-link init`        | Scaffolds a starter `vite.config.ts` for Nest or plain Node             | Adding Vite Link to a project                         |
+| `vite-link doctor`      | Inspects Node/Vite/TypeScript versions, entry, tsconfig, and health     | Troubleshooting environment setup                     |
 
-All commands accept `--root`, `--config`, `--mode`, and `--strict`.
+All commands accept `--root`, `--config`, `--mode`, `--strict`, `--verbose`, `--silent`, and `--no-clear`.
 
 Direct `vite build` also works and runs the Vite plugins and asset close hook. Prefer `vite-link build` when you want the complete managed diagnostics, type-check, metadata, validation, and asset pipeline.
 
@@ -248,10 +250,12 @@ The supported public surface is limited to these entry points. Framework package
 | ---------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------ |
 | `viteLink(options)`                                  | `vite-link`, `vite-link/plugin`  | Create the framework-neutral Vite plugin set                       |
 | `defineViteLinkConfig(options)`                      | `vite-link`, `vite-link/plugin`  | Type a reusable Vite Link options object                           |
-| `nest(options)`                                      | `vite-link/nest`                 | Create the core plugin with Nest defaults and transforms           |
+| `build(options)` / `startDevSession(options)`        | `vite-link`                      | Programmatically run production builds or managed dev sessions     |
+| `runDiagnostics(...)` / `formatDiagnostics(...)`     | `vite-link`                      | Programmatically run and format (`text`/`json`/`sarif`) checks     |
+| `nest(options)`                                      | `vite-link/nest`                 | Create the core plugin with Hybrid Rust Oxc Nest transforms        |
 | `defineNestViteLinkConfig(options)`                  | `vite-link/nest`                 | Apply Nest defaults without constructing plugins immediately       |
 | `runManagedBootstrap(factory, options?)`             | `vite-link`, `vite-link/runtime` | Advertise IPC readiness and close application resources on restart |
-| `disposeApp(app)`                                    | `vite-link`, `vite-link/runtime` | Close a managed object when it exposes a `close` method            |
+| `disposeApp(app, options?)`                          | `vite-link`, `vite-link/runtime` | Close a managed object (and optionally active connections)         |
 | `filename(import.meta.url)` / `dir(import.meta.url)` | `vite-link`, `vite-link/runtime` | Resolve ESM file and directory paths                               |
 
 ## Guides and examples
@@ -259,18 +263,21 @@ The supported public surface is limited to these entry points. Framework package
 | Resource                                         | Covers                                                                |
 | ------------------------------------------------ | --------------------------------------------------------------------- |
 | [Basic Nest example](examples/basic-nest)        | Runnable Nest consumer configuration and bootstrap                    |
+| [Basic Node example](examples/basic-node)        | Framework-neutral multi-entry (API + worker) Node.js example          |
 | [Configuration reference](docs/CONFIGURATION.md) | Options, defaults, assets, diagnostics, metadata, and externalization |
 | [Architecture](docs/ARCHITECTURE.md)             | Build lifecycle, restart model, ownership, and safety boundaries      |
 | [Writing adapters](docs/ADAPTERS.md)             | Adapter contract, boundaries, diagnostics, and testing expectations   |
+| [Migration guide](docs/MIGRATION.md)             | Migrating from `@nestjs/cli`, `vite-plugin-node`, and `tsx`           |
+| [Changelog](CHANGELOG.md)                        | Notable performance, reliability, and feature updates                 |
 | [Security policy](SECURITY.md)                   | Private vulnerability reporting and supported versions                |
 | [Contributing guide](CONTRIBUTING.md)            | Repository setup, checks, and pull-request expectations               |
 
 ## Troubleshooting
 
 <details>
-<summary><strong>Why does npm reject TypeScript 7?</strong></summary>
+<summary><strong>How does Vite Link handle TypeScript 7?</strong></summary>
 
-Vite Link currently imports the TypeScript programmatic compiler API for transforms and diagnostics. TypeScript 7.0 does not provide that API, so the supported range intentionally ends below 7. Use TypeScript `6.0.3` for a new project or any tested release from `5.6.3` through `6.0.3`.
+Vite Link reads `tsconfig` files via a pure JSONC parser (`${configDir}` aware), runs source diagnostics with Rust Oxc (`rolldown/utils` `parseSync`), and compiles standard NestJS decorated modules in parallel Rust Oxc. Local primitive type-alias metadata automatically uses TypeScript's programmatic API when present (TS 5.6–6.x) or Oxc-AST local alias rewriting on TypeScript 7, so TypeScript 7's native Go `tsc` works directly for fast type checking.
 
 </details>
 

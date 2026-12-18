@@ -1,14 +1,21 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import pc from 'picocolors'
 import { loadEnv } from 'vite'
+import { createLogger } from '../core/logger'
 import type { ResolvedViteLinkConfig } from '../types'
 import {
   isViteLinkProcessMessage,
   VITE_LINK_RUNTIME_READY,
   VITE_LINK_SHUTDOWN_REQUEST,
 } from './protocol'
+import {
+  getEnvFilesSignature,
+  isDirectorySync,
+  resolveDevEmittedEntry,
+  terminateChild,
+} from './terminate'
+
+export { resolveDevEmittedEntry }
 
 function getNodeEnv(): string {
   return process.env.NODE_ENV && process.env.NODE_ENV !== 'production'
@@ -25,11 +32,14 @@ export class ChildRunner {
   private completeStartup: ((error?: Error) => void) | undefined
   private cachedDotenv: { signature: string; env: Record<string, string> } | undefined
   private compileCacheDir: string | null | undefined
+  private readonly logger
 
   constructor(
     private readonly config: ResolvedViteLinkConfig,
     private readonly onError: (error: unknown) => void = console.error,
-  ) {}
+  ) {
+    this.logger = createLogger('vite-link', config.logLevel)
+  }
 
   get currentPid(): number | undefined {
     return this.child?.pid
@@ -49,13 +59,15 @@ export class ChildRunner {
     if (this.closed) throw new Error('The application runner is closed')
     if (this.child) return
 
-    const entry = resolve(
-      this.config.root,
-      this.config.build.outDir,
-      this.config.build.entryFileName,
-    )
+    const entry = resolveDevEmittedEntry(this.config)
     const dotenvEnv = this.loadDotenv()
-    const nodeEnv = this.config.dev.env.NODE_ENV ?? dotenvEnv.NODE_ENV ?? getNodeEnv()
+    const nodeEnv =
+      this.config.dev.env.NODE_ENV ??
+      (process.env.NODE_ENV && process.env.NODE_ENV !== 'production'
+        ? process.env.NODE_ENV
+        : undefined) ??
+      dotenvEnv.NODE_ENV ??
+      getNodeEnv()
     const port =
       this.config.dev.env.PORT ?? process.env.PORT ?? dotenvEnv.PORT ?? String(this.config.dev.port)
     const compileCacheDir = this.getCompileCacheDir(dotenvEnv)
@@ -73,6 +85,7 @@ export class ChildRunner {
       cwd: this.config.root,
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
       env,
+      detached: this.config.dev.killTree && process.platform !== 'win32',
     })
 
     this.child = child
@@ -84,8 +97,6 @@ export class ChildRunner {
       resolveStartup = resolvePromise
       rejectStartup = rejectPromise
     })
-    // A caller may only need the legacy spawn-ready signal. Keep failures handled until
-    // applicationReady is explicitly observed.
     void this.startup.catch(() => {})
     const completeStartup = (error?: Error) => {
       if (startupSettled) return
@@ -95,7 +106,7 @@ export class ChildRunner {
       else resolveStartup()
     }
     this.completeStartup = completeStartup
-    console.log(pc.dim(`[vite-link] app started with pid ${child.pid ?? 'unknown'}`))
+    this.logger.info(`app started with pid ${child.pid ?? 'unknown'}`)
 
     child.on('message', (message) => {
       if (
@@ -129,9 +140,7 @@ export class ChildRunner {
         completeStartup(error)
         if (code !== 0 && !this.closed) this.onError(error)
       }
-      console.log(
-        pc.dim(`[vite-link] app exited code=${code ?? 'null'} signal=${signal ?? 'null'}`),
-      )
+      this.logger.info(`app exited code=${code ?? 'null'} signal=${signal ?? 'null'}`)
     })
   }
 
@@ -164,12 +173,13 @@ export class ChildRunner {
 
       const forceTimer = setTimeout(() => {
         if (!exited && child.exitCode === null) {
-          try {
-            child.kill(this.config.dev.forceKillSignal)
-          } catch (error) {
-            this.onError(error)
-            finish()
-          }
+          terminateChild(
+            child,
+            this.config.dev.forceKillSignal,
+            this.config.dev.killTree,
+            this.onError,
+            finish,
+          )
         }
       }, this.config.dev.gracefulTimeout)
 
@@ -189,10 +199,10 @@ export class ChildRunner {
         child.send({ type: VITE_LINK_SHUTDOWN_REQUEST }, (error) => {
           if (!error) return
           this.onError(error)
-          sendKillSignal(child, this.config.dev.killSignal, this.onError)
+          terminateChild(child, this.config.dev.killSignal, this.config.dev.killTree, this.onError)
         })
       } else {
-        sendKillSignal(child, this.config.dev.killSignal, this.onError)
+        terminateChild(child, this.config.dev.killSignal, this.config.dev.killTree, this.onError)
       }
     })
 
@@ -225,39 +235,5 @@ export class ChildRunner {
         : null
     }
     return this.compileCacheDir ?? undefined
-  }
-}
-
-function isDirectorySync(path: string): boolean {
-  try {
-    return statSync(path).isDirectory()
-  } catch {
-    return false
-  }
-}
-
-function getEnvFilesSignature(root: string, mode: string): string {
-  const files = ['.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`]
-  let signature = ''
-  for (const file of files) {
-    try {
-      const info = statSync(resolve(root, file))
-      signature += `${info.mtimeMs}:${info.size}|`
-    } catch {
-      signature += '-|'
-    }
-  }
-  return signature
-}
-
-function sendKillSignal(
-  child: ChildProcess,
-  signal: NodeJS.Signals,
-  onError: (error: unknown) => void,
-): void {
-  try {
-    child.kill(signal)
-  } catch (error) {
-    onError(error)
   }
 }

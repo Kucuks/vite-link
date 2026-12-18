@@ -39,9 +39,22 @@ export function normalizeExternal(
     dependencies,
     devDependencies,
     peerDependencies,
-    include: value?.include ?? dependencyNames,
+    include: deduplicatePatterns([...dependencyNames, ...(value?.include ?? [])]),
     exclude: value?.exclude ?? [],
-    alwaysExternal: [...DEFAULT_EXTERNAL, ...(value?.alwaysExternal ?? [])],
+    alwaysExternal: deduplicatePatterns([...DEFAULT_EXTERNAL, ...(value?.alwaysExternal ?? [])]),
     noExternal: value?.noExternal ?? [],
   }
+}
+
+function deduplicatePatterns(patterns: Array<string | RegExp>): Array<string | RegExp> {
+  const seen = new Set<string>()
+  const output: Array<string | RegExp> = []
+  for (const pattern of patterns) {
+    if (typeof pattern === 'string') {
+      if (seen.has(pattern)) continue
+      seen.add(pattern)
+    }
+    output.push(pattern)
+  }
+  return output
 }

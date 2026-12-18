@@ -28,12 +28,12 @@ export default defineConfig({
 ## Contract
 
 - `name` is required, non-empty, and unique in one configuration.
-- `plugins(options)` may return Vite plugins for transforms or framework-owned setup.
+- `plugins(options)` receives the raw `ViteLinkOptions` or `ResolvedViteLinkConfig` and may return Vite plugins for transforms or framework-owned setup.
 - `configDiagnostics(config)` validates resolved project configuration.
-- `sourceDiagnostics(context)` validates a parsed source file.
+- `sourceDiagnostics(context)` validates a source file (`context.file`, `context.text`, `context.config`, and lazy `context.sourceFile`).
 - Hooks may be synchronous or asynchronous.
 
-The source diagnostic context shares the core's TypeScript parse, so adapters should use the provided `sourceFile` instead of parsing the same file again.
+Core source diagnostics parse files once using Rolldown's native Oxc AST (`parseSync`) for maximum speed. `context.sourceFile` is exposed as a lazy TypeScript `SourceFile` getter so third-party adapters that need TypeScript's AST can still access it without forcing a `typescript` import or double-parse when adapters use Oxc directly.
 
 ## Boundaries
 
@@ -46,7 +46,7 @@ An adapter should own only behavior required by its framework or runtime:
 
 Build watching, process lifecycle, assets, metadata command execution, TypeScript paths, and general diagnostics belong to the core. An adapter should not create a second watcher or child-process manager.
 
-Diagnostics should include a stable code, severity, concise message, and—when useful—a file and actionable hint. Avoid diagnostics that merely express style preferences.
+Diagnostics should include a stable code, severity, concise message, and—when useful—`file`, `line`, `column`, and an actionable `hint`. Avoid diagnostics that merely express style preferences.
 
 ## Testing an adapter
 

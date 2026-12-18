@@ -9,7 +9,7 @@ export default defineConfig({
     'cli/bin': 'src/cli/bin.ts',
   },
   format: ['esm', 'cjs'],
-  target: 'node20',
+  target: 'node22',
   platform: 'node',
   splitting: true,
   sourcemap: true,
@@ -19,5 +19,5 @@ export default defineConfig({
   outExtension({ format }) {
     return { js: format === 'cjs' ? '.cjs' : '.js' }
   },
-  external: ['vite', 'typescript'],
+  external: ['vite', 'typescript', /^rolldown(?:\/|$)/],
 })

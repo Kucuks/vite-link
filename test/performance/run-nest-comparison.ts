@@ -40,11 +40,11 @@ const nestAppRoot = join(fixtureRoot, 'nest-vanilla-app')
 try {
   await mkdir(fixtureRoot, { recursive: true })
   const tarball = await packCurrentPackage(repoRoot, tempRoot)
-  await createFixturePackage(fixtureRoot, tarball)
+  await createFixturePackage(fixtureRoot, tarball, options.nestBuilder)
   await installFixtureDependencies(fixtureRoot)
   await Promise.all([
-    createApplication(viteAppRoot, 'viteLink', options.featureModules),
-    createApplication(nestAppRoot, 'nestVanilla', options.featureModules),
+    createApplication(viteAppRoot, 'viteLink', options.featureModules, options.nestBuilder),
+    createApplication(nestAppRoot, 'nestVanilla', options.featureModules, options.nestBuilder),
   ])
 
   const commands = createCommands()
@@ -85,7 +85,9 @@ try {
       'Local matched-workload build and runtime-parity benchmark; not production capacity or scalability evidence.',
     methodology: {
       build:
-        'Alternating clean-output production builds after one warmup per variant. Vite Link includes configured diagnostics, TypeScript no-emit checking and Vite bundling; vanilla Nest uses its default TypeScript compiler pipeline.',
+        options.nestBuilder === 'swc'
+          ? 'Alternating clean-output production builds after one warmup per variant. Vite Link includes configured diagnostics, TypeScript no-emit checking and Vite/Rolldown bundling; Nest SWC uses @nestjs/cli --builder swc with typeCheck enabled.'
+          : 'Alternating clean-output production builds after one warmup per variant. Vite Link includes configured diagnostics, TypeScript no-emit checking and Vite/Rolldown bundling; vanilla Nest uses its default TypeScript compiler pipeline.',
       startup:
         'Fresh Node process until the first successful HTTP 200 response from /health, using a newly allocated loopback port for every repetition.',
       development:
@@ -104,6 +106,8 @@ try {
     workload: {
       featureModules: options.featureModules,
       sourceFilesPerVariant: options.featureModules + 3,
+      nestBuilder: options.nestBuilder,
+      parallelBuild: options.parallelBuild,
       buildRepetitions: options.buildRepetitions,
       startupRepetitions: options.startupRepetitions,
       devStartupRepetitions: options.devStartupRepetitions,
@@ -154,6 +158,7 @@ function createCommands(): {
           viteAppRoot,
           '--config',
           'vite.config.mts',
+          ...(options.parallelBuild ? ['--parallel'] : []),
         ],
         cwd: viteAppRoot,
       },
@@ -162,6 +167,7 @@ function createCommands(): {
         args: [
           join(fixtureRoot, 'node_modules/@nestjs/cli/bin/nest.js'),
           'build',
+          ...(options.nestBuilder === 'swc' ? ['--builder', 'swc'] : []),
           '--path',
           'tsconfig.build.json',
         ],
@@ -214,8 +220,14 @@ function createCommands(): {
 }
 
 function readOptions(): BenchmarkOptions {
+  const builderArg = readArgument('--builder') ?? 'tsc'
+  if (builderArg !== 'tsc' && builderArg !== 'swc') {
+    throw new Error('--builder must be `tsc` or `swc`')
+  }
   return {
     featureModules: readPositiveInteger('--feature-modules', 100),
+    nestBuilder: builderArg,
+    parallelBuild: process.argv.includes('--parallel-build'),
     buildRepetitions: readPositiveInteger('--build-repetitions', 7),
     startupRepetitions: readPositiveInteger('--startup-repetitions', 10),
     devStartupRepetitions: readPositiveInteger('--dev-startup-repetitions', 5),

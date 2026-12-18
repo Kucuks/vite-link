@@ -1,9 +1,20 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runCommand } from './command'
-import type { Variant } from './types'
+import type { NestBaselineBuilder, Variant } from './types'
 
-export async function createFixturePackage(root: string, tarball: string): Promise<void> {
+export async function createFixturePackage(
+  root: string,
+  tarball: string,
+  nestBuilder: NestBaselineBuilder = 'tsc',
+): Promise<void> {
+  const swcDeps =
+    nestBuilder === 'swc'
+      ? {
+          '@swc/cli': '^0.6.0',
+          '@swc/core': '^1.10.0',
+        }
+      : {}
   await writeFile(
     join(root, 'package.json'),
     `${JSON.stringify(
@@ -25,6 +36,7 @@ export async function createFixturePackage(root: string, tarball: string): Promi
           autocannon: '8.0.0',
           typescript: '6.0.3',
           vite: '8.2.2',
+          ...swcDeps,
         },
       },
       null,
@@ -53,6 +65,7 @@ export async function createApplication(
   root: string,
   variant: Variant,
   featureModules: number,
+  nestBuilder: NestBaselineBuilder = 'tsc',
 ): Promise<void> {
   const sourceRoot = join(root, 'src')
   await mkdir(sourceRoot, { recursive: true })
@@ -79,15 +92,34 @@ export async function createApplication(
   if (variant === 'viteLink') {
     await writeFile(join(root, 'vite.config.mts'), createViteConfig(), 'utf8')
   } else {
+    const compilerOptions =
+      nestBuilder === 'swc'
+        ? { builder: 'swc', typeCheck: true, deleteOutDir: true }
+        : { deleteOutDir: true }
     await writeFile(
       join(root, 'nest-cli.json'),
-      `${JSON.stringify(
-        { sourceRoot: 'src', compilerOptions: { deleteOutDir: true } },
-        null,
-        2,
-      )}\n`,
+      `${JSON.stringify({ sourceRoot: 'src', compilerOptions }, null, 2)}\n`,
       'utf8',
     )
+    if (nestBuilder === 'swc') {
+      await writeFile(
+        join(root, '.swcrc'),
+        `${JSON.stringify(
+          {
+            sourceMaps: true,
+            module: { type: 'commonjs' },
+            jsc: {
+              target: 'es2022',
+              parser: { syntax: 'typescript', decorators: true },
+              transform: { legacyDecorator: true, decoratorMetadata: true },
+            },
+          },
+          null,
+          2,
+        )}\n`,
+        'utf8',
+      )
+    }
   }
 }
 

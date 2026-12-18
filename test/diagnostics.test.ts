@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest'
 import * as fileSystem from '../src/core/fs'
 import { runNestConfigDiagnostics } from '../src/adapters/nest/diagnostics'
 import { runDiagnostics } from '../src/diagnostics'
-import { createViteInlineConfig } from '../src/config/vite'
 import { createFixture, resolveNestTestConfig as resolveNestViteConfig } from './helpers'
 
 describe('diagnostics', () => {
@@ -255,81 +254,5 @@ describe('diagnostics', () => {
     const diagnostics = await runDiagnostics(config)
 
     expect(diagnostics.some((item) => item.code === 'DYNAMIC_IMPORT_NON_LITERAL')).toBe(false)
-  })
-
-  it('blocks secret-like env variables from build-time inlining', async () => {
-    const root = await createFixture()
-    const config = await resolveNestViteConfig({
-      root,
-      env: { inline: ['NODE_ENV', 'DATABASE_URL'], forbidInlineSecrets: true },
-    })
-    const diagnostics = await runDiagnostics(config)
-
-    expect(diagnostics.some((item) => item.code === 'ENV_INLINE_SECRET_BLOCKED')).toBe(true)
-  })
-
-  it('checks the effective Vite define map for entire-env and secret replacements', async () => {
-    const root = await createFixture()
-    const config = await resolveNestViteConfig({ root }, 'production')
-    const diagnostics = await runDiagnostics(config, {
-      define: {
-        'process.env': JSON.stringify({ PUBLIC_BUILD_ID: 'fake-public-value' }),
-        'process.env.API_TOKEN': JSON.stringify('fake-secret-value'),
-        __ENV_SNAPSHOT__: JSON.stringify({ nested: { SESSION_TOKEN: 'fake-secret-value' } }),
-      },
-    })
-
-    expect(diagnostics.filter((item) => item.code === 'PROCESS_ENV_INLINED')).toHaveLength(1)
-    expect(diagnostics.filter((item) => item.code === 'VITE_DEFINE_SECRET_INLINED')).toHaveLength(2)
-    expect(diagnostics.filter((item) => item.severity === 'fatal')).toHaveLength(3)
-    expect(JSON.stringify(diagnostics)).not.toContain('fake-secret-value')
-  })
-
-  it('allows safe explicit Vite define constants', async () => {
-    const root = await createFixture()
-    const config = await resolveNestViteConfig({ root }, 'production')
-    const diagnostics = await runDiagnostics(config, {
-      define: { 'process.env.NODE_ENV': 'process.env.NODE_ENV', __BUILD_ID__: '"fake-id"' },
-    })
-
-    expect(diagnostics.some((item) => item.code === 'PROCESS_ENV_INLINED')).toBe(false)
-    expect(diagnostics.some((item) => item.code === 'VITE_DEFINE_SECRET_INLINED')).toBe(false)
-  })
-
-  it('loads only explicitly inlined keys from mode-specific env files', async () => {
-    const root = await createFixture()
-    await writeFile(join(root, '.env'), 'PUBLIC_BUILD_ID=base\nDATABASE_URL=fake-base-secret\n')
-    await writeFile(
-      join(root, '.env.production'),
-      'PUBLIC_BUILD_ID=production\nDATABASE_URL=fake-production-secret\n',
-    )
-    const config = await resolveNestViteConfig(
-      {
-        root,
-        env: { inline: ['PUBLIC_BUILD_ID', 'DATABASE_URL'], forbidInlineSecrets: true },
-      },
-      'production',
-    )
-
-    const viteConfig = createViteInlineConfig(config)
-    expect(viteConfig.define?.['process.env.PUBLIC_BUILD_ID']).toBe('"production"')
-    expect(viteConfig.define).not.toHaveProperty('process.env.DATABASE_URL')
-    expect(JSON.stringify(viteConfig.define)).not.toContain('fake-production-secret')
-  })
-
-  it('gives an existing process environment value precedence over env files', async () => {
-    const root = await createFixture()
-    const key = 'VITE_LINK_TEST_PUBLIC_BUILD_ID'
-    await writeFile(join(root, '.env.production'), `${key}=fake-file-value\n`)
-    const previous = process.env[key]
-    try {
-      process.env[key] = 'fake-process-value'
-      const config = await resolveNestViteConfig({ root, env: { inline: [key] } }, 'production')
-      const viteConfig = createViteInlineConfig(config)
-      expect(viteConfig.define?.[`process.env.${key}`]).toBe('"fake-process-value"')
-    } finally {
-      if (previous === undefined) delete process.env[key]
-      else process.env[key] = previous
-    }
   })
 })

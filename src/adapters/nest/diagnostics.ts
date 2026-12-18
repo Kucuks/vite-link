@@ -1,14 +1,23 @@
-import fg from 'fast-glob'
+import { resolve } from 'node:path'
 import { mapConcurrent } from '../../core/concurrency'
-import { fileExists, readText } from '../../core/fs'
+import { fileExists, readJson, readText } from '../../core/fs'
+import { walkSourceFiles } from '../../core/source-walk'
 import { getCompilerOptions } from '../../core/tsconfig'
+import { wasSourceScanCompleted } from '../../diagnostics/source-rules'
 import type { Diagnostic, ResolvedViteLinkConfig, SourceDiagnosticContext } from '../../types'
-import ts from 'typescript'
+import { findTypeOnlyInjectionHits } from './injection-ast'
+import type { NestTransformOptions } from './typescript-transform'
+
+const shutdownHooksDetectedRoots = new WeakSet<ResolvedViteLinkConfig>()
+
+export function markNestShutdownHooksSeen(config: ResolvedViteLinkConfig): void {
+  shutdownHooksDetectedRoots.add(config)
+}
 
 export async function runNestConfigDiagnostics(
   config: ResolvedViteLinkConfig,
 ): Promise<Diagnostic[]> {
-  const diagnostics = checkNestCompilerOptions(config)
+  const diagnostics = [...checkNestCompilerOptions(config), ...(await checkNestCliPlugins(config))]
   if (!(await fileExists(config.entry))) return diagnostics
 
   if (config.diagnostics.strict && !(await projectUsesShutdownHooks(config))) {
@@ -24,6 +33,8 @@ export async function runNestConfigDiagnostics(
 }
 
 async function projectUsesShutdownHooks(config: ResolvedViteLinkConfig): Promise<boolean> {
+  if (shutdownHooksDetectedRoots.has(config)) return true
+  if (wasSourceScanCompleted(config)) return false
   try {
     const entryText = await readText(config.entry)
     if (/enableShutdownHooks\s*\(/.test(entryText)) return true
@@ -31,34 +42,41 @@ async function projectUsesShutdownHooks(config: ResolvedViteLinkConfig): Promise
     // Fall back to scanning the source root if the entry cannot be read directly.
   }
 
-  const files = await fg(['**/*.ts'], {
-    cwd: config.sourceRoot,
-    absolute: true,
-    ignore: ['**/*.test.ts', '**/*.spec.ts', '**/node_modules/**', '**/dist/**'],
-    followSymbolicLinks: false,
-  })
+  const files = await walkSourceFiles(config.sourceRoot, resolve(config.root, config.build.outDir))
   let found = false
-  await mapConcurrent(files.sort(), 16, async (file) => {
+  await mapConcurrent(files, 16, async (file) => {
     if (found) return
     const text = await readText(file)
-    if (/enableShutdownHooks\s*\(/.test(text)) found = true
+    if (text.includes('enableShutdownHooks') && /enableShutdownHooks\s*\(/.test(text)) {
+      found = true
+    }
   })
   return found
 }
 
 export function runNestSourceDiagnostics(context: SourceDiagnosticContext): Diagnostic[] {
-  const { file, text } = context
-  // Nest constructor injection requires a decorator (`@`), a `constructor`, and a `type` import.
+  const { file, text, config } = context
+  if (
+    !shutdownHooksDetectedRoots.has(config) &&
+    text.includes('enableShutdownHooks') &&
+    /enableShutdownHooks\s*\(/.test(text)
+  ) {
+    markNestShutdownHooksSeen(config)
+  }
   if (!text.includes('@')) return []
   if (!text.includes('\\u') && (!text.includes('type') || !text.includes('constructor'))) return []
-  const injectionNames = findTypeOnlyInjectionNames(context.sourceFile)
-  if (injectionNames.length === 0) return []
+
+  const hits = findTypeOnlyInjectionHits(file, text)
+  if (hits.length === 0) return []
+  const names = [...new Set(hits.map((hit) => hit.name))].sort()
+  const first = hits[0]
   return [
     {
       code: 'NEST_TYPE_ONLY_INJECTION_RISK',
       severity: 'warn',
       file,
-      message: `Constructor injection uses type-only import(s): ${injectionNames.join(', ')}.`,
+      ...(first ? { line: first.line, column: first.column } : {}),
+      message: `Constructor injection uses type-only import(s): ${names.join(', ')}.`,
       hint: 'Constructor injection tokens must exist at runtime. Use value imports or explicit `@Inject()` tokens.',
     },
   ]
@@ -86,109 +104,44 @@ function checkNestCompilerOptions(config: ResolvedViteLinkConfig): Diagnostic[] 
       hint: 'Enable it or use explicit `@Inject()` tokens for every dependency.',
     })
   }
+  if (options.useDefineForClassFields === true) {
+    diagnostics.push({
+      code: 'NEST_USE_DEFINE_FOR_CLASS_FIELDS',
+      severity: 'warn',
+      file: config.tsconfig,
+      message:
+        '`useDefineForClassFields: true` can break legacy property decorators in NestJS/ORM models.',
+      hint: 'Set `compilerOptions.useDefineForClassFields: false` when using legacy decorators.',
+    })
+  }
   return diagnostics
 }
 
-function findTypeOnlyInjectionNames(source: ts.SourceFile): string[] {
-  const imports = collectImportNames(source)
-  if (imports.typeOnly.size === 0) return []
-  const names = new Set<string>()
-
-  const visit = (node: ts.Node): void => {
-    if (ts.isConstructorDeclaration(node) && isNestInjectionClass(node.parent)) {
-      for (const parameter of node.parameters) {
-        if (hasInjectDecorator(parameter)) continue
-        for (const name of collectTypeReferenceNames(parameter.type)) {
-          if (imports.typeOnly.has(name) && !imports.value.has(name)) names.add(name)
-        }
-      }
-      return
-    }
-    ts.forEachChild(node, visit)
-  }
-
-  visit(source)
-  return [...names].sort()
-}
-
-const NEST_INJECTION_DECORATORS = new Set([
-  'Catch',
-  'CommandHandler',
-  'Controller',
-  'EventsHandler',
-  'Injectable',
-  'Processor',
-  'QueryHandler',
-  'Resolver',
-  'WebSocketGateway',
-])
-
-function isNestInjectionClass(node: ts.Node): node is ts.ClassDeclaration | ts.ClassExpression {
-  if (!ts.isClassDeclaration(node) && !ts.isClassExpression(node)) return false
-  const decorators = ts.canHaveDecorators(node) ? ts.getDecorators(node) : undefined
-  return Boolean(
-    decorators?.some((decorator) => {
-      const expression = ts.isCallExpression(decorator.expression)
-        ? decorator.expression.expression
-        : decorator.expression
-      const name = ts.isIdentifier(expression)
-        ? expression.text
-        : ts.isPropertyAccessExpression(expression)
-          ? expression.name.text
-          : undefined
-      return name ? NEST_INJECTION_DECORATORS.has(name) : false
-    }),
+async function checkNestCliPlugins(config: ResolvedViteLinkConfig): Promise<Diagnostic[]> {
+  const nestCliPath = resolve(config.root, 'nest-cli.json')
+  if (!(await fileExists(nestCliPath))) return []
+  const orig = config.originalOptions as NestTransformOptions
+  const hasTransformers = Boolean(
+    orig.transformers &&
+    ((orig.transformers.before?.length ?? 0) > 0 || (orig.transformers.after?.length ?? 0) > 0),
   )
-}
-
-function collectImportNames(source: ts.SourceFile): { typeOnly: Set<string>; value: Set<string> } {
-  const typeOnly = new Set<string>()
-  const value = new Set<string>()
-  const add = (name: string, isTypeOnly: boolean) => (isTypeOnly ? typeOnly : value).add(name)
-
-  for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || !statement.importClause) continue
-    const clause = statement.importClause
-    if (clause.name) add(clause.name.text, clause.isTypeOnly)
-    const bindings = clause.namedBindings
-    if (!bindings) continue
-    if (ts.isNamespaceImport(bindings)) {
-      add(bindings.name.text, clause.isTypeOnly)
-      continue
+  if (hasTransformers) return []
+  try {
+    const nestCli = await readJson<{ compilerOptions?: { plugins?: unknown[] } }>(nestCliPath)
+    const plugins = nestCli.compilerOptions?.plugins
+    if (Array.isArray(plugins) && plugins.length > 0) {
+      return [
+        {
+          code: 'NEST_CLI_PLUGINS_UNCONFIGURED',
+          severity: 'warn',
+          file: nestCliPath,
+          message: `nest-cli.json defines ${plugins.length} Nest CLI compiler plugin(s) that are not configured in vite-link/nest.`,
+          hint: 'Pass the corresponding TypeScript transformers via `nest({ transformers: { before: [...] } })` or run metadata generation explicitly.',
+        },
+      ]
     }
-    for (const specifier of bindings.elements) {
-      add(specifier.name.text, clause.isTypeOnly || specifier.isTypeOnly)
-    }
+  } catch {
+    // Ignore invalid nest-cli.json; it is outside Vite Link's required contract.
   }
-  return { typeOnly, value }
-}
-
-function collectTypeReferenceNames(type: ts.TypeNode | undefined): string[] {
-  if (!type) return []
-  const names = new Set<string>()
-  const visit = (node: ts.Node): void => {
-    if (ts.isTypeReferenceNode(node)) {
-      const name = getEntityNameRoot(node.typeName)
-      if (name) names.add(name)
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(type)
-  return [...names]
-}
-
-function getEntityNameRoot(name: ts.EntityName): string | undefined {
-  return ts.isIdentifier(name) ? name.text : getEntityNameRoot(name.left)
-}
-
-function hasInjectDecorator(parameter: ts.ParameterDeclaration): boolean {
-  const decorators = ts.canHaveDecorators(parameter) ? ts.getDecorators(parameter) : undefined
-  return Boolean(decorators?.some((decorator) => isInjectDecoratorExpression(decorator.expression)))
-}
-
-function isInjectDecoratorExpression(expression: ts.Expression): boolean {
-  if (ts.isIdentifier(expression)) return expression.text.startsWith('Inject')
-  if (ts.isCallExpression(expression)) return isInjectDecoratorExpression(expression.expression)
-  if (ts.isPropertyAccessExpression(expression)) return expression.name.text.startsWith('Inject')
-  return false
+  return []
 }

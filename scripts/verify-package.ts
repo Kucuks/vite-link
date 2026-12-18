@@ -4,10 +4,17 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { inspectPackedContent, readPackResult } from './package-content'
 
+interface PackageExportTarget {
+  import?: { types?: string; default?: string }
+  require?: { types?: string; default?: string }
+}
+
 interface PackageManifest {
   name?: string
   private?: boolean
   files?: string[]
+  bin?: Record<string, string>
+  exports?: Record<string, PackageExportTarget>
   publishConfig?: { access?: string; registry?: string }
 }
 
@@ -51,15 +58,45 @@ function verifyPackage(packRoot: string): void {
     'dist/index.d.cts',
     'dist/plugin.js',
     'dist/plugin.cjs',
+    'dist/plugin.d.ts',
+    'dist/plugin.d.cts',
     'dist/nest.js',
     'dist/nest.cjs',
+    'dist/nest.d.ts',
+    'dist/nest.d.cts',
     'dist/runtime.js',
     'dist/runtime.cjs',
+    'dist/runtime.d.ts',
+    'dist/runtime.d.cts',
     'dist/cli/bin.js',
   ]
 
   for (const path of required) {
     if (!paths.has(path)) errors.push(`packed artifact is missing ${path}`)
+  }
+
+  // Verify every declared export target and bin path resolves in the packed archive.
+  for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
+    for (const condition of ['import', 'require'] as const) {
+      const entry = target[condition]
+      for (const field of ['types', 'default'] as const) {
+        const ref = entry?.[field]?.replace(/^\.\//, '')
+        if (!ref || !paths.has(ref)) {
+          errors.push(
+            `export "${subpath}" (${condition}.${field}) target missing: ${ref ?? 'unset'}`,
+          )
+        }
+      }
+    }
+  }
+  for (const [binName, binTarget] of Object.entries(manifest.bin ?? {})) {
+    const normalized = binTarget.replace(/^\.\//, '')
+    if (!paths.has(normalized)) errors.push(`bin "${binName}" target missing: ${normalized}`)
+  }
+
+  // Reject unused CLI CJS/declaration artifacts.
+  for (const forbidden of ['dist/cli/bin.cjs', 'dist/cli/bin.d.ts', 'dist/cli/bin.d.cts']) {
+    if (paths.has(forbidden)) errors.push(`unused CLI artifact should not be packed: ${forbidden}`)
   }
 
   for (const path of paths) {
@@ -69,6 +106,9 @@ function verifyPackage(packRoot: string): void {
       { encoding: 'utf8', maxBuffer: 2_000_000 },
     )
     errors.push(...inspectPackedContent(path, content))
+    if (path === 'dist/cli/bin.js' && !content.startsWith('#!/usr/bin/env node')) {
+      errors.push('dist/cli/bin.js must start with a Node shebang')
+    }
     if (
       !['package.json', 'README.md', 'LICENSE'].includes(path) &&
       !path.startsWith('dist/') &&
@@ -78,8 +118,9 @@ function verifyPackage(packRoot: string): void {
     }
   }
 
-  if (packed.files.length > 100)
+  if (packed.files.length > 100) {
     errors.push(`package contains too many files: ${packed.files.length}`)
+  }
   if (packed.size > 250_000) errors.push(`compressed package exceeds 250 kB: ${packed.size}`)
   if (packed.unpackedSize > 1_000_000) {
     errors.push(`unpacked package exceeds 1 MB: ${packed.unpackedSize}`)

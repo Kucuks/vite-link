@@ -1,7 +1,14 @@
 import { viteLink } from '../../plugin'
 import type { ViteLinkAdapter, ViteLinkOptions, ViteLinkPluginOption } from '../../types'
 import { runNestConfigDiagnostics, runNestSourceDiagnostics } from './diagnostics'
-import { createNestTypeScriptTransformPlugin } from './typescript-transform'
+import {
+  createNestEntryReflectPlugin,
+  createNestTypeScriptTransformPlugin,
+  type NestCompilerMode,
+  type NestTransformOptions,
+} from './typescript-transform'
+
+export type { NestCompilerMode, NestTransformOptions }
 
 const NEST_ALWAYS_EXTERNAL = [
   '@nestjs/common',
@@ -20,12 +27,23 @@ const NEST_DEDUPE = ['@nestjs/common', '@nestjs/core', 'reflect-metadata', 'rxjs
 
 export const nestAdapter: ViteLinkAdapter = {
   name: 'nest',
-  plugins: (options) => [createNestTypeScriptTransformPlugin(options)],
+  plugins: (options) => {
+    const resolved = options as NestTransformOptions
+    const orig =
+      'originalOptions' in options ? (options.originalOptions as NestTransformOptions) : resolved
+    const merged: NestTransformOptions = {
+      ...resolved,
+      ...(orig.compiler ? { compiler: orig.compiler } : {}),
+      ...(orig.transformers ? { transformers: orig.transformers } : {}),
+      ...(typeof orig.transformCache === 'boolean' ? { transformCache: orig.transformCache } : {}),
+    }
+    return [createNestEntryReflectPlugin(merged), createNestTypeScriptTransformPlugin(merged)]
+  },
   configDiagnostics: runNestConfigDiagnostics,
   sourceDiagnostics: runNestSourceDiagnostics,
 }
 
-export function defineNestViteLinkConfig(options: ViteLinkOptions = {}): ViteLinkOptions {
+export function defineNestViteLinkConfig(options: NestTransformOptions = {}): NestTransformOptions {
   return {
     ...options,
     external: {
@@ -40,9 +58,12 @@ export function defineNestViteLinkConfig(options: ViteLinkOptions = {}): ViteLin
   }
 }
 
-export function nest(options: ViteLinkOptions = {}): ViteLinkPluginOption {
-  return viteLink(defineNestViteLinkConfig(options))
+export function nest(options: NestTransformOptions = {}): ViteLinkPluginOption {
+  return viteLink(defineNestViteLinkConfig(options as ViteLinkOptions))
 }
 
 export default nest
-export { createNestTypeScriptTransformPlugin } from './typescript-transform'
+export {
+  createNestEntryReflectPlugin,
+  createNestTypeScriptTransformPlugin,
+} from './typescript-transform'

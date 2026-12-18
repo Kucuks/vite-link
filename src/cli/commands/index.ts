@@ -1,0 +1,5 @@
+export { buildCommand } from './build'
+export { devCommand, startDevSession, type DevSession } from './dev'
+export { diagnosticsCommand } from './diagnostics'
+export { doctorCommand, type DoctorReport } from './doctor'
+export { metadataCommand } from './metadata'

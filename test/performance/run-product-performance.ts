@@ -13,16 +13,18 @@ import { mapConcurrent } from '../../src/core/concurrency'
 import { readTsconfig } from '../../src/core/tsconfig'
 import { runDiagnostics } from '../../src/diagnostics'
 import { RestartController } from '../../src/process'
+import { createDecoratedFixture, DECORATED_MODULE_COUNT } from './decorated-fixture'
 import { measure, measureWithMemory, round, type Samples } from './statistics'
 
 const SOURCE_FILE_COUNT = 2_000
 const SOURCE_FILE_BYTES = 1_024
 const BUILD_MODULE_COUNT = 500
 const fixtureRoot = await mkdtemp(join(tmpdir(), 'vite-link-performance-'))
+const decoratedRoot = await mkdtemp(join(tmpdir(), 'vite-link-decorated-'))
 const outputPath = readOutputPath()
 
 try {
-  await createFixture(fixtureRoot)
+  await Promise.all([createFixture(fixtureRoot), createDecoratedFixture(decoratedRoot)])
   const startedMemory = process.memoryUsage()
   const configResolution = await measure(20, async () => {
     await resolveNestConfig({ root: fixtureRoot, diagnostics: false })
@@ -48,6 +50,15 @@ try {
     }
   })
 
+  const assetCopyWarm = await measure(5, async () => {
+    const result = await copyAssets(config)
+    if (result.copied !== 0 || result.skipped !== SOURCE_FILE_COUNT) {
+      throw new Error(
+        `Expected 0 copied and ${SOURCE_FILE_COUNT} skipped assets, received ${result.copied}/${result.skipped}`,
+      )
+    }
+  })
+
   const aliasResolution = await measureAliasResolution(fixtureRoot)
   const build = await measureWithMemory(10, async () => {
     await viteBuild({
@@ -56,8 +67,22 @@ try {
       logLevel: 'silent',
     })
   })
+  const decoratedConfig = await resolveNestConfig({
+    root: decoratedRoot,
+    clearScreen: false,
+    diagnostics: false,
+    typecheck: false,
+  })
+  const buildDecorated = await measureWithMemory(5, async () => {
+    await viteBuild({
+      ...createViteInlineConfig(decoratedConfig),
+      configFile: false,
+      logLevel: 'silent',
+    })
+  })
   const restartBurst = await measureRestartBurst()
   const endedMemory = process.memoryUsage()
+  const logicalCpuCount = availableParallelism?.() ?? cpus().length
 
   const result = {
     schemaVersion: 2,
@@ -69,15 +94,16 @@ try {
       dirty: readGitDirty(),
       node: process.version,
       platform: `${process.platform}-${process.arch}`,
-      logicalCpuCount: availableParallelism?.() ?? cpus().length,
+      logicalCpuCount,
       totalMemoryBytes: totalmem(),
       sourceFileCount: SOURCE_FILE_COUNT,
       sourceFileBytes: SOURCE_FILE_BYTES,
       buildModuleCount: BUILD_MODULE_COUNT,
+      decoratedModuleCount: DECORATED_MODULE_COUNT,
       workloadConcurrency: {
         fixtureWrites: 32,
-        assetCopies: 16,
-        diagnosticReads: 16,
+        assetCopies: Math.min(64, Math.max(16, logicalCpuCount * 4)),
+        diagnosticReads: Math.min(64, Math.max(16, logicalCpuCount * 4)),
         benchmarkOperations: 1,
       },
     },
@@ -85,8 +111,10 @@ try {
       configResolution,
       diagnostics,
       assetCopy,
+      assetCopyWarm,
       aliasResolution,
       build,
+      buildDecorated,
       restartBurst,
       wholeRunMemoryNotLeakEvidence: {
         rssDeltaBytes: endedMemory.rss - startedMemory.rss,
@@ -105,7 +133,10 @@ try {
   }
   process.stdout.write(json)
 } finally {
-  await rm(fixtureRoot, { recursive: true, force: true })
+  await Promise.all([
+    rm(fixtureRoot, { recursive: true, force: true }),
+    rm(decoratedRoot, { recursive: true, force: true }),
+  ])
 }
 
 async function createFixture(root: string): Promise<void> {

@@ -29,12 +29,12 @@ optional tsc --noEmit
   ↓
 Vite SSR build
   ↓
-validate emitted entry
+validate emitted entry ∥ bounded asset copy
   ↓
 explicit metadata commands
-  ↓
-bounded asset copy
 ```
+
+When `typecheck.build` is `'parallel'` or `'async'` (or `vite-link build --parallel`), diagnostics, `tsc --noEmit`, and the Vite/Rolldown build execute concurrently and fail fast before metadata generation if any check fails.
 
 Direct Vite usage receives adapter plugins alongside the core plugin. In managed CLI mode those plugins are stripped from the loaded user config and reconstructed once in the inline build config, preventing duplicate transforms, diagnostics, and asset lifecycle hooks.
 
@@ -68,9 +68,9 @@ An adapter owns a stable name and may provide:
 
 The core has no Nest imports, package defaults, decorator rules, or Nest-specific messages. The Nest adapter is a separate export.
 
-## Nest TypeScript transform
+## Nest Hybrid Oxc / TypeScript transform
 
-The Nest adapter runs TypeScript transpilation before Rolldown for project `.ts`, `.mts`, and `.cts` files. This lowers legacy decorators and emits configured decorator metadata. It skips declaration files and `node_modules`; type checking remains a separate `tsc --noEmit` step.
+In Vite/Rolldown builds, the Nest adapter defaults to `compiler: 'hybrid'`: Vite 8's native Rust Oxc compiles legacy decorators and decorator metadata across all standard decorated modules with shared runtime helpers, while a Rolldown Rust-side substring hook filter routes only files declaring local `type`, `enum`, or `namespace` aliases through a lazy-loaded, SHA-1 content-cached TypeScript fallback (or Oxc-AST primitive-alias rewriting when TypeScript's programmatic API is absent in TypeScript 7). A dedicated entry-only hook ensures `import 'reflect-metadata'` appears before all other imports without running `ts.transpileModule` on plain entries. Custom TypeScript AST transformers (`@nestjs/swagger/plugin`, `@nestjs/graphql/plugin`) and standalone non-Vite consumers (such as `Bun.build`) automatically run the full TypeScript transform path.
 
 ## Assets and backpressure
 

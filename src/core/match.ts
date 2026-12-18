@@ -37,9 +37,3 @@ export function createPatternMatcher(patterns: Array<string | RegExp>): (value: 
     return false
   }
 }
-
-export function normalizePatternList(
-  patterns: Array<string | RegExp> | undefined,
-): Array<string | RegExp> {
-  return patterns ? [...patterns] : []
-}

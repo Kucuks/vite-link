@@ -6,17 +6,19 @@ export function normalizeBuild(
   build: BuildOptions | undefined,
   tsconfig: Record<string, unknown>,
   packageJson: Record<string, unknown>,
+  options: { multiEntry?: boolean } = {},
 ): Required<BuildOptions> {
   const format = detectFormat(build?.format ?? 'auto', tsconfig, packageJson)
   const extension = format === 'esm' ? 'mjs' : 'cjs'
+  const defaultEntryFileName = options.multiEntry ? `[name].${extension}` : `main.${extension}`
   return {
     outDir: build?.outDir ?? 'dist',
     emptyOutDir: build?.emptyOutDir ?? true,
     sourcemap: build?.sourcemap ?? true,
     minify: build?.minify ?? false,
-    target: build?.target ?? 'node20',
+    target: build?.target ?? 'node22',
     format,
-    entryFileName: build?.entryFileName ?? `main.${extension}`,
+    entryFileName: build?.entryFileName ?? defaultEntryFileName,
     chunkFileNames: build?.chunkFileNames ?? `chunks/[name]-[hash].${extension}`,
     preserveModules: build?.preserveModules ?? false,
   }

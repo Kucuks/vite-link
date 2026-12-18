@@ -1,10 +1,10 @@
-import { access, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 
 export async function fileExists(path: string): Promise<boolean> {
   try {
-    const s = await stat(path)
-    return s.isFile()
+    const info = await stat(path)
+    return info.isFile()
   } catch {
     return false
   }
@@ -12,23 +12,14 @@ export async function fileExists(path: string): Promise<boolean> {
 
 export async function dirExists(path: string): Promise<boolean> {
   try {
-    const s = await stat(path)
-    return s.isDirectory()
+    const info = await stat(path)
+    return info.isDirectory()
   } catch {
     return false
   }
 }
 
-export async function assertReadable(path: string): Promise<void> {
-  await access(path)
-}
-
 export async function ensureDir(path: string): Promise<void> {
-  await mkdir(path, { recursive: true })
-}
-
-export async function emptyDir(path: string): Promise<void> {
-  await rm(path, { recursive: true, force: true })
   await mkdir(path, { recursive: true })
 }
 
@@ -36,14 +27,14 @@ export async function readText(path: string): Promise<string> {
   return readFile(path, 'utf8')
 }
 
-export async function writeText(path: string, text: string): Promise<void> {
-  await ensureDir(dirname(path))
-  await writeFile(path, text, 'utf8')
-}
-
 export async function readJson<T = Record<string, unknown>>(path: string): Promise<T> {
   const text = await readText(path)
-  return JSON.parse(stripJsonComments(text)) as T
+  return parseJsonc<T>(text)
+}
+
+export function parseJsonc<T = Record<string, unknown>>(input: string): T {
+  const cleaned = stripTrailingCommas(stripJsonComments(input.replace(/^\uFEFF/, '')))
+  return JSON.parse(cleaned) as T
 }
 
 export function stripJsonComments(input: string): string {
@@ -86,7 +77,7 @@ export function stripJsonComments(input: string): string {
       continue
     }
 
-    if (char === '"' || char === "'") {
+    if (char === '"') {
       inString = true
       quote = char
       output += char
@@ -103,6 +94,45 @@ export function stripJsonComments(input: string): string {
       inBlockComment = true
       i += 1
       continue
+    }
+
+    output += char
+  }
+
+  return output
+}
+
+function stripTrailingCommas(input: string): string {
+  let output = ''
+  let inString = false
+
+  for (let i = 0; i < input.length; i += 1) {
+    const char = input[i]
+
+    if (inString) {
+      output += char
+      if (char === '\\') {
+        i += 1
+        output += input[i] ?? ''
+        continue
+      }
+      if (char === '"') inString = false
+      continue
+    }
+
+    if (char === '"') {
+      inString = true
+      output += char
+      continue
+    }
+
+    if (char === ',') {
+      let lookahead = i + 1
+      while (lookahead < input.length && /\s/.test(input[lookahead] ?? '')) {
+        lookahead += 1
+      }
+      const nextToken = input[lookahead]
+      if (nextToken === '}' || nextToken === ']') continue
     }
 
     output += char

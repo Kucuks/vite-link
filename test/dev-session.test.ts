@@ -161,24 +161,12 @@ describe('managed development session', () => {
     const runtimeUrl = pathToFileURL(resolve('src/runtime.ts')).href
     const configPath = join(root, 'vite.config.ts')
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-
     try {
       await writeFile(
         configPath,
-        [
-          `import viteLink from ${JSON.stringify(pluginUrl)}`,
-          'export default {',
-          '  plugins: [viteLink({',
-          '    clearScreen: false,',
-          '    diagnostics: false,',
-          '    typecheck: false,',
-          `    dev: { port: ${port}, gracefulTimeout: 100 },`,
-          '  })],',
-          '}',
-        ].join('\n'),
+        `import viteLink from ${JSON.stringify(pluginUrl)}\nexport default { plugins: [viteLink({ clearScreen: false, diagnostics: false, typecheck: false, dev: { port: ${port}, gracefulTimeout: 100 } })] }\n`,
       )
       await writeServerEntry(root, runtimeUrl, 'blocked')
-
       session = await startDevSession({ root, config: configPath })
       await session.ready
       await expect(session.applicationReady).rejects.toThrow(`PORT=${port}`)
@@ -186,9 +174,7 @@ describe('managed development session', () => {
     } finally {
       await session?.close()
       session = undefined
-      await new Promise<void>((resolvePromise, reject) =>
-        occupied.close((error) => (error ? reject(error) : resolvePromise())),
-      )
+      await new Promise<void>((r, j) => occupied.close((e) => (e ? j(e) : r())))
       errorSpy.mockRestore()
     }
   }, 15_000)
@@ -238,8 +224,8 @@ async function writeServerEntry(root: string, runtimeUrl: string, version: strin
       `import { runManagedBootstrap } from ${JSON.stringify(runtimeUrl)}`,
       'async function start() {',
       `  const server = createServer((_request, response) => response.end(${JSON.stringify(version)}))`,
-      "  await new Promise<void>((resolvePromise) => server.listen(Number(process.env.PORT), '127.0.0.1', resolvePromise))",
-      '  return { close: () => new Promise<void>((resolvePromise, reject) => server.close((error) => error ? reject(error) : resolvePromise())) }',
+      "  await new Promise<void>((r) => server.listen(Number(process.env.PORT), '127.0.0.1', r))",
+      '  return { close: () => new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r()))) }',
       '}',
       'void runManagedBootstrap(start)',
     ].join('\n'),
@@ -255,13 +241,10 @@ async function writeEnvironmentServerEntry(root: string, runtimeUrl: string): Pr
       'async function start() {',
       '  const server = createServer((_request, response) => {',
       "    response.setHeader('content-type', 'application/json')",
-      '    response.end(JSON.stringify({',
-      '      nodeEnv: process.env.NODE_ENV,',
-      '      sentinel: process.env.VITE_LINK_ENV_SENTINEL,',
-      '    }))',
+      '    response.end(JSON.stringify({ nodeEnv: process.env.NODE_ENV, sentinel: process.env.VITE_LINK_ENV_SENTINEL }))',
       '  })',
-      "  await new Promise<void>((resolvePromise) => server.listen(Number(process.env.PORT), '127.0.0.1', resolvePromise))",
-      '  return { close: () => new Promise<void>((resolvePromise, reject) => server.close((error) => error ? reject(error) : resolvePromise())) }',
+      "  await new Promise<void>((r) => server.listen(Number(process.env.PORT), '127.0.0.1', r))",
+      '  return { close: () => new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r()))) }',
       '}',
       'void runManagedBootstrap(start)',
     ].join('\n'),
@@ -269,39 +252,35 @@ async function writeEnvironmentServerEntry(root: string, runtimeUrl: string): Pr
 }
 
 async function expectResponse(port: number, expected: string): Promise<void> {
-  const started = Date.now()
-  let lastError: unknown
-  while (Date.now() - started < 5_000) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}`)
-      const text = await response.text()
-      if (response.ok && text === expected) return
-      lastError = new Error(`Expected ${expected}, received ${response.status} ${text}`)
-    } catch (error) {
-      lastError = error
-    }
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 50))
-  }
-  throw lastError ?? new Error(`Timed out waiting for ${expected}`)
+  await pollHttp(port, async (res) => {
+    const text = await res.text()
+    if (text === expected) return true
+    throw new Error(`Expected ${expected}, received ${res.status} ${text}`)
+  })
 }
 
 async function expectJsonResponse(port: number, expected: unknown): Promise<void> {
+  await pollHttp(port, async (res) => {
+    const body = await res.json()
+    if (JSON.stringify(body) === JSON.stringify(expected)) return true
+    throw new Error(`Expected ${JSON.stringify(expected)}, received ${JSON.stringify(body)}`)
+  })
+}
+
+async function pollHttp(port: number, check: (res: Response) => Promise<boolean>): Promise<void> {
   const started = Date.now()
   let lastError: unknown
   while (Date.now() - started < 5_000) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}`)
-      const body = await response.json()
-      if (response.ok && JSON.stringify(body) === JSON.stringify(expected)) return
-      lastError = new Error(
-        `Expected ${JSON.stringify(expected)}, received ${JSON.stringify(body)}`,
-      )
+      if (response.ok && (await check(response))) return
+      lastError = new Error(`HTTP ${response.status}`)
     } catch (error) {
       lastError = error
     }
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 50))
+    await wait(50)
   }
-  throw lastError ?? new Error(`Timed out waiting for ${JSON.stringify(expected)}`)
+  throw lastError ?? new Error(`Timed out polling port ${port}`)
 }
 
 function wait(milliseconds: number): Promise<void> {

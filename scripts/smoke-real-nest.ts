@@ -1,8 +1,8 @@
-import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runSmokeCommand, verifyBunMaintenance, verifySmokeServer } from './smoke-nest-helpers'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const tempRoot = await mkdtemp(join(tmpdir(), 'vite-link-smoke-'))
@@ -12,7 +12,7 @@ const typescriptVersion = process.env.VITE_LINK_SMOKE_TYPESCRIPT ?? '6.0.3'
 const viteVersion = process.env.VITE_LINK_SMOKE_VITE ?? '^8.0.0'
 
 try {
-  await run('npm', ['pack', '--pack-destination', tempRoot], repoRoot)
+  await runSmokeCommand('npm', ['pack', '--pack-destination', tempRoot], repoRoot)
   const packageMetadata = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'))
   const tarballName = `${String(packageMetadata.name).replace(/^@/, '').replace('/', '-')}-${packageMetadata.version}.tgz`
   const tarball = join(tempRoot, tarballName)
@@ -157,7 +157,7 @@ try {
     ].join('\n'),
   )
 
-  await run(
+  await runSmokeCommand(
     'npm',
     [
       'install',
@@ -178,41 +178,41 @@ try {
     projectRoot,
   )
 
-  await run(
+  await runSmokeCommand(
     process.execPath,
     [
       '-e',
-      "const core = require('vite-link'); const nest = require('vite-link/nest'); const runtime = require('vite-link/runtime'); if (typeof core.default !== 'function' || typeof core.viteLink !== 'function' || typeof nest.default !== 'function' || typeof runtime.runManagedBootstrap !== 'function') process.exit(1)",
+      "const core = require('vite-link'); const nest = require('vite-link/nest'); const runtime = require('vite-link/runtime'); if (typeof core.default !== 'function' || typeof core.viteLink !== 'function' || typeof core.build !== 'function' || typeof core.startDevSession !== 'function' || typeof nest.default !== 'function' || typeof runtime.runManagedBootstrap !== 'function') process.exit(1)",
     ],
     projectRoot,
   )
-  await run(
+  await runSmokeCommand(
     process.execPath,
     [
       '--input-type=module',
       '-e',
-      "import viteLink, { viteLink as named } from 'vite-link'; if (typeof viteLink !== 'function' || viteLink !== named) process.exit(1)",
+      "import viteLink, { viteLink as named, build, startDevSession } from 'vite-link'; if (typeof viteLink !== 'function' || viteLink !== named || typeof build !== 'function' || typeof startDevSession !== 'function') process.exit(1)",
     ],
     projectRoot,
   )
-  await run('npm', ['run', 'build'], projectRoot)
-  await verifyServer(projectRoot, port, 'managed CLI build')
+  await runSmokeCommand('npm', ['run', 'build'], projectRoot)
+  await verifySmokeServer(projectRoot, port, 'managed CLI build')
 
   await rm(join(projectRoot, 'dist'), { recursive: true, force: true })
-  await run(
+  await runSmokeCommand(
     process.execPath,
     [join(projectRoot, 'node_modules/vite/bin/vite.js'), 'build'],
     projectRoot,
   )
   const directBuild = await readFile(join(projectRoot, 'dist/main.cjs'), 'utf8')
   if (
-    !directBuild.includes('__decorate') ||
-    (!directBuild.includes('__metadata') && !directBuild.includes('__decorateMetadata')) ||
+    (!directBuild.includes('__decorate') && !directBuild.includes('_decorate')) ||
+    (!directBuild.includes('__metadata') && !directBuild.includes('_decorateMetadata')) ||
     !directBuild.includes('design:paramtypes')
   ) {
     throw new Error('Direct Vite build did not run the Nest decorator adapter')
   }
-  await verifyServer(projectRoot, port, 'direct Vite build')
+  await verifySmokeServer(projectRoot, port, 'direct Vite build')
 
   if (process.env.VITE_LINK_SMOKE_BUN === '1') {
     await verifyBunMaintenance(projectRoot)
@@ -225,142 +225,4 @@ try {
   } else {
     await rm(tempRoot, { recursive: true, force: true })
   }
-}
-
-async function verifyBunMaintenance(fixtureRoot: string): Promise<void> {
-  await writeFile(
-    join(fixtureRoot, 'src/maintenance.ts'),
-    `import { AppService } from './app.service'
-function run(): boolean {
-  return new AppService().health().ok
-}
-if (!run()) throw new Error('Unexpected maintenance result')
-`,
-  )
-  await writeFile(
-    join(fixtureRoot, 'build-maintenance.ts'),
-    `import { readFile } from 'node:fs/promises'
-import { createNestTypeScriptTransformPlugin } from 'vite-link/nest'
-
-const entry = 'src/maintenance.ts'
-const plugin = createNestTypeScriptTransformPlugin({ entry })
-const transform = typeof plugin.transform === 'function' ? plugin.transform : plugin.transform.handler
-const result = await Bun.build({
-  entrypoints: [entry],
-  naming: 'maintenance.cjs',
-  outdir: 'dist',
-  target: 'node',
-  format: 'cjs',
-  packages: 'external',
-  plugins: [{
-    name: 'nest-transform',
-    setup(build) {
-      build.onLoad({ filter: /\\.ts$/ }, async ({ path }) => {
-        const output = await transform(await readFile(path, 'utf8'), path)
-        if (output) return { contents: output.code, loader: 'js' }
-      })
-    },
-  }],
-})
-if (!result.success) throw new AggregateError(result.logs, 'Bun maintenance build failed')
-`,
-  )
-  await run('bun', ['build-maintenance.ts'], fixtureRoot)
-  const outputFile = join(fixtureRoot, 'dist/maintenance.cjs')
-  const output = await readFile(outputFile, 'utf8')
-  if (output.includes('@oxc-project/runtime')) {
-    throw new Error('Bun maintenance output imports external decorator helpers')
-  }
-  await run(process.execPath, [outputFile], fixtureRoot)
-  console.log('[smoke] Bun maintenance build and Node metadata checks passed')
-}
-
-async function verifyServer(
-  fixtureRoot: string,
-  fixturePort: number,
-  label: string,
-): Promise<void> {
-  const child = spawn(process.execPath, ['--enable-source-maps', 'dist/main.cjs'], {
-    cwd: fixtureRoot,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, PORT: String(fixturePort) },
-  })
-  console.log(`[smoke] starting ${label} fixture pid=${child.pid ?? 'unknown'} port=${fixturePort}`)
-
-  let output = ''
-  child.stdout.on('data', (chunk) => {
-    output += chunk.toString()
-  })
-  child.stderr.on('data', (chunk) => {
-    output += chunk.toString()
-  })
-
-  try {
-    try {
-      const response = await retryFetch(`http://127.0.0.1:${fixturePort}/health`, 60_000)
-      const json = (await response.json()) as { ok?: boolean; source?: string }
-      if (json.ok !== true || json.source !== 'vite-link-smoke') {
-        throw new Error(`Unexpected /health response: ${JSON.stringify(json)}`)
-      }
-    } catch (error) {
-      const detail = output.trim() || '(no child-process output)'
-      throw new Error(`${label} server failed (exit=${child.exitCode ?? 'running'}):\n${detail}`, {
-        cause: error,
-      })
-    }
-  } finally {
-    child.kill('SIGTERM')
-    await waitForExit(child, 5_000).catch(() => child.kill('SIGKILL'))
-  }
-}
-
-async function run(command: string, args: string[], cwd: string): Promise<void> {
-  await new Promise<void>((resolvePromise, reject) => {
-    const npmCli =
-      command === 'npm'
-        ? (process.env.npm_execpath ??
-          (process.platform === 'win32'
-            ? join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
-            : undefined))
-        : undefined
-    const executable = npmCli ? process.execPath : command
-    const executableArgs = npmCli ? [npmCli, ...args] : args
-    const child = spawn(executable, executableArgs, {
-      cwd,
-      stdio: 'inherit',
-      env: process.env,
-    })
-    child.on('error', reject)
-    child.on('exit', (code) => {
-      if (code === 0) resolvePromise()
-      else reject(new Error(`${command} ${args.join(' ')} failed with exit code ${code}`))
-    })
-  })
-}
-
-async function retryFetch(url: string, timeoutMs: number): Promise<Response> {
-  const started = Date.now()
-  let lastError: unknown
-  while (Date.now() - started < timeoutMs) {
-    try {
-      const response = await fetch(url)
-      if (response.ok) return response
-      lastError = new Error(`HTTP ${response.status}`)
-    } catch (error) {
-      lastError = error
-    }
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
-  }
-  throw lastError instanceof Error ? lastError : new Error(`Timed out fetching ${url}`)
-}
-
-async function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
-  if (child.exitCode !== null) return
-  await new Promise<void>((resolvePromise, reject) => {
-    const timer = setTimeout(() => reject(new Error('Timed out waiting for child exit')), timeoutMs)
-    child.once('exit', () => {
-      clearTimeout(timer)
-      resolvePromise()
-    })
-  })
 }

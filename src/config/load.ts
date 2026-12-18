@@ -16,12 +16,29 @@ export async function loadViteLinkConfig(options: {
   )
 
   const viteConfig = loaded?.config ?? {}
+  const resolvedPlugins = viteConfig.plugins
+    ? await resolveAsyncPlugins(viteConfig.plugins)
+    : undefined
+  const normalizedViteConfig = resolvedPlugins
+    ? { ...viteConfig, plugins: resolvedPlugins }
+    : viteConfig
   const viteLinkOptions =
-    findViteLinkOptions(viteConfig.plugins) ?? readInlineViteLinkOptions(viteConfig) ?? {}
+    findViteLinkOptions(normalizedViteConfig.plugins) ??
+    readInlineViteLinkOptions(normalizedViteConfig) ??
+    {}
+
+  const effectiveRoot =
+    typeof options.root === 'string'
+      ? root
+      : viteLinkOptions.root
+        ? resolve(root, viteLinkOptions.root)
+        : normalizedViteConfig.root
+          ? resolve(root, normalizedViteConfig.root)
+          : root
 
   return {
-    viteConfig: stripViteLinkPlugins(viteConfig),
-    viteLinkOptions: { root, ...viteLinkOptions },
+    viteConfig: stripViteLinkPlugins(normalizedViteConfig),
+    viteLinkOptions: { ...viteLinkOptions, root: effectiveRoot },
     configFile: loaded?.path,
   }
 }
@@ -40,6 +57,23 @@ export function stripViteLinkPlugins(config: UserConfig): UserConfig {
     ...config,
     plugins: filterPluginOptions(config.plugins),
   }
+}
+
+async function resolveAsyncPlugins(
+  plugins: PluginOption | PluginOption[],
+): Promise<PluginOption[]> {
+  const list = Array.isArray(plugins) ? plugins : [plugins]
+  const output: PluginOption[] = []
+  for (const item of list) {
+    const resolved = await item
+    if (!resolved) continue
+    if (Array.isArray(resolved)) {
+      output.push(await resolveAsyncPlugins(resolved))
+    } else {
+      output.push(resolved)
+    }
+  }
+  return output
 }
 
 function filterPluginOptions(plugins: PluginOption | PluginOption[]): PluginOption[] {

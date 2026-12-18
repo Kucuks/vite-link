@@ -13,15 +13,17 @@ export default defineConfig({
 
 ## Project options
 
-| Option          | Default                                     | Meaning                                            |
-| --------------- | ------------------------------------------- | -------------------------------------------------- |
-| `root`          | `process.cwd()`                             | Project root                                       |
-| `entry`         | `src/main.ts`                               | Server entry file                                  |
-| `tsconfig`      | `tsconfig.build.json`, then `tsconfig.json` | TypeScript configuration                           |
-| `sourceRoot`    | inferred from the entry                     | Source-diagnostic boundary inside the project root |
-| `clearScreen`   | `true`                                      | Clear console between lifecycle events             |
-| `tsconfigPaths` | `true`                                      | Resolve TypeScript path aliases                    |
-| `adapters`      | `[]`                                        | Framework or runtime adapters                      |
+| Option          | Default                                     | Meaning                                                           |
+| --------------- | ------------------------------------------- | ----------------------------------------------------------------- |
+| `root`          | `process.cwd()`                             | Project root                                                      |
+| `entry`         | `src/main.ts`                               | Server entry file or multi-entry map (`Record<string, string>`)   |
+| `tsconfig`      | `tsconfig.build.json`, then `tsconfig.json` | TypeScript configuration (`${configDir}` and `extends` aware)     |
+| `sourceRoot`    | inferred from the entry                     | Source-diagnostic boundary inside the project root                |
+| `clearScreen`   | `true`                                      | Clear console between lifecycle events                            |
+| `logLevel`      | `'info'`                                    | Logger verbosity (`silent`, `error`, `warn`, `info`, `debug`)     |
+| `autoI18n`      | `true`                                      | Auto-copy `src/i18n` when present and not manually configured     |
+| `tsconfigPaths` | `true`                                      | Resolve TypeScript path aliases via Rust `resolve.alias`/Rolldown |
+| `adapters`      | `[]`                                        | Framework or runtime adapters                                     |
 
 `sourceRoot` must stay inside the project root, including after symlink resolution.
 
@@ -29,34 +31,37 @@ export default defineConfig({
 
 `build.format: 'auto'` uses the package and TypeScript module settings. CommonJS is the conservative fallback.
 
-| Option            | Default                              |
-| ----------------- | ------------------------------------ |
-| `outDir`          | `dist`                               |
-| `emptyOutDir`     | `true`                               |
-| `sourcemap`       | `true`                               |
-| `minify`          | `false`                              |
-| `target`          | `node20`                             |
-| `format`          | `auto`                               |
-| `entryFileName`   | `main.cjs` or `main.mjs`             |
-| `chunkFileNames`  | `chunks/[name]-[hash].cjs` or `.mjs` |
-| `preserveModules` | `false`                              |
+| Option            | Default                               |
+| ----------------- | ------------------------------------- |
+| `outDir`          | `dist`                                |
+| `emptyOutDir`     | `true`                                |
+| `sourcemap`       | `true`                                |
+| `minify`          | `false`                               |
+| `target`          | `node22`                              |
+| `format`          | `auto`                                |
+| `entryFileName`   | `main.cjs` / `[name].cjs` (or `.mjs`) |
+| `chunkFileNames`  | `chunks/[name]-[hash].cjs` or `.mjs`  |
+| `preserveModules` | `false`                               |
 
 Supported `minify` values are `false`, `oxc`, `esbuild`, and `terser`. Terser is optional in Vite and must be installed by the consuming project when selected.
 
-The build output directory must resolve inside the project root. Vite Link rejects parent-directory escapes and output paths that traverse a symlink outside the project before Vite can empty or write the directory.
+The build output directory must resolve strictly inside the project root (not the project root itself, and not containing `sourceRoot`). Vite Link rejects parent-directory escapes and output paths that traverse a symlink outside the project before Vite can empty or write the directory.
 
 ## Development process
 
-| Option            | Default                    | Meaning                                           |
-| ----------------- | -------------------------- | ------------------------------------------------- |
-| `strategy`        | `restart`                  | Managed development strategy                      |
-| `port`            | `3000`                     | Exposed to the child as `PORT` unless already set |
-| `debounce`        | `80` ms                    | Collapses rapid restart requests                  |
-| `gracefulTimeout` | `5000` ms                  | Wait before force-killing the child               |
-| `killSignal`      | `SIGTERM`                  | Normal fallback shutdown signal                   |
-| `forceKillSignal` | `SIGKILL`                  | Signal after the graceful timeout                 |
-| `nodeArgs`        | `['--enable-source-maps']` | Node arguments for the child                      |
-| `env`             | `{}`                       | Explicit child-process environment values         |
+| Option            | Default                    | Meaning                                                                         |
+| ----------------- | -------------------------- | ------------------------------------------------------------------------------- |
+| `strategy`        | `restart`                  | Managed development strategy                                                    |
+| `port`            | `3000`                     | Exposed to the child as `PORT` unless already set                               |
+| `debounce`        | `80` ms                    | Collapses rapid asset/env restart requests (completed builds flush immediately) |
+| `gracefulTimeout` | `5000` ms                  | Wait before force-killing the child                                             |
+| `killSignal`      | `SIGTERM`                  | Normal fallback shutdown signal                                                 |
+| `forceKillSignal` | `SIGKILL`                  | Signal after the graceful timeout                                               |
+| `killTree`        | `true`                     | Clean up child process trees on unmanaged fallback kill                         |
+| `watchEnv`        | `true`                     | Restart the child automatically when `.env*` changes                            |
+| `entry`           | first entry key            | Entry key to run in dev mode for multi-entry projects                           |
+| `nodeArgs`        | `['--enable-source-maps']` | Node arguments for the child                                                    |
+| `env`             | `{}`                       | Explicit child-process environment values                                       |
 
 `runManagedBootstrap` adds an IPC-aware shutdown handshake. Without it, the runner uses the configured signals and timeout.
 
@@ -68,9 +73,9 @@ Type checking defaults to asynchronous watch mode during development and blockin
 typecheck: { dev: 'async', build: 'before', tsconfig: 'tsconfig.build.json' }
 ```
 
-Set `typecheck: false` to disable both. `dev` and `build` accept `false`; `dev` also accepts `async` or `before`.
+Set `typecheck: false` to disable both. `dev` and `build` accept `false`, `'before'`, `'async'`, or `'parallel'` (in `build`, `'async'` and `'parallel'` run `tsc --noEmit`, diagnostics, and Vite/Rolldown concurrently).
 
-Diagnostics are enabled by default. Production builds are strict by default and fail at the configured `failOn` threshold.
+Diagnostics are enabled by default. Production builds are strict by default and fail at the configured `failOn` threshold. Individual rule codes can be suppressed (`'off'`) or reassigned severities via `diagnostics.rules`.
 
 ```ts
 diagnostics: {
@@ -78,6 +83,9 @@ diagnostics: {
   strict: true,
   scanSource: true,
   failOn: 'error',
+  rules: {
+    DYNAMIC_IMPORT_NON_LITERAL: 'off',
+  },
 }
 ```
 
@@ -131,10 +139,12 @@ env: {
   inline: ['PUBLIC_BUILD_ID'],
   keepRuntime: true,
   forbidInlineSecrets: true,
+  allowInline: [],
+  secretPatterns: [],
 }
 ```
 
-Only keys listed in `env.inline` are inlined. Their values follow Vite's mode-specific `.env` file loading, with existing process environment values taking precedence. Secret-looking names are refused when `forbidInlineSecrets` is enabled; the same diagnostic also checks user-provided Vite `define` entries. Keys not selected for inlining remain runtime values; explicit `dev.env` values apply to the child process.
+Only keys listed in `env.inline` are inlined. Their values follow Vite's mode-specific `.env` file loading, with existing process environment values taking precedence. Secret-looking names are refused when `forbidInlineSecrets` is enabled (unless explicitly exempted via `allowInline`, with optional custom `secretPatterns`); the same diagnostic also checks user-provided Vite `define` entries. Keys not selected for inlining remain runtime values; explicit `dev.env` values apply to the child process.
 
 ## Metadata commands
 
@@ -145,7 +155,9 @@ metadata: {
   enabled: true,
   commands: ['npm run generate:openapi'],
   watch: true,
+  watchPaths: ['src'],
+  watchExtensions: ['.ts', '.tsx', '.mts', '.cts'],
 }
 ```
 
-Build commands run after output is emitted. Watched commands are serialized and debounced. Enabling metadata without a command is a diagnostic error.
+Build commands run after output is emitted. Watched commands watch `config.sourceRoot` by default (or `watchPaths` when specified), filter by `watchExtensions`, and are serialized and debounced. Enabling metadata without a command is a diagnostic error.

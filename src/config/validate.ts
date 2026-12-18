@@ -1,6 +1,13 @@
 import { realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
 import type { ResolvedViteLinkConfig } from '../types'
+import {
+  findNearestExistingRealPath,
+  isAbsoluteOrParentPath,
+  isOutside,
+  isPathContained,
+  isPathStrictlyInside,
+} from '../core/path-safety'
 
 export async function validateResolvedViteLinkConfig(
   config: ResolvedViteLinkConfig,
@@ -45,7 +52,17 @@ async function validateBuild(config: ResolvedViteLinkConfig): Promise<string[]> 
     errors.push('`build.outDir` must be a non-empty string.')
   } else if (!(await isPathContained(config.root, outDir))) {
     errors.push('`build.outDir` must resolve inside the project root.')
+  } else if (!(await isPathStrictlyInside(config.root, outDir))) {
+    errors.push(
+      '`build.outDir` must be a subdirectory inside the project root, not the root itself.',
+    )
+  } else if (
+    config.sourceRoot !== config.root &&
+    (await isOutDirContainingSource(outDir, config.sourceRoot))
+  ) {
+    errors.push('`build.outDir` must not be the same as or contain `sourceRoot`.')
   }
+
   for (const [name, value] of [
     ['build.entryFileName', config.build.entryFileName],
     ['build.chunkFileNames', config.build.chunkFileNames],
@@ -60,6 +77,17 @@ async function validateBuild(config: ResolvedViteLinkConfig): Promise<string[]> 
     }
   }
   return errors
+}
+
+async function isOutDirContainingSource(outDir: string, sourceRoot: string): Promise<boolean> {
+  const rel = relative(outDir, sourceRoot)
+  if (!isOutside(rel)) return true
+  try {
+    const [realOutDir, realSource] = await Promise.all([realpath(outDir), realpath(sourceRoot)])
+    return !isOutside(relative(realOutDir, realSource))
+  } catch {
+    return false
+  }
 }
 
 async function isBuildOutputPathContained(
@@ -78,40 +106,6 @@ async function isBuildOutputPathContained(
   }
   return !isOutside(relative(realOutDir, await findNearestExistingRealPath(target)))
 }
-
-async function isPathContained(root: string, target: string): Promise<boolean> {
-  const absoluteRoot = resolve(root)
-  const absoluteTarget = resolve(target)
-  if (isOutside(relative(absoluteRoot, absoluteTarget))) return false
-
-  const [realRoot, realTargetAncestor] = await Promise.all([
-    realpath(absoluteRoot),
-    findNearestExistingRealPath(absoluteTarget),
-  ])
-  return !isOutside(relative(realRoot, realTargetAncestor))
-}
-
-async function findNearestExistingRealPath(path: string): Promise<string> {
-  let current = path
-  while (true) {
-    try {
-      return await realpath(current)
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
-      const parent = dirname(current)
-      if (parent === current) throw error
-      current = parent
-    }
-  }
-}
-
-function isOutside(relativePath: string): boolean {
-  return (
-    relativePath === '..' || relativePath.startsWith(`..${separator}`) || isAbsolute(relativePath)
-  )
-}
-
-const separator = process.platform === 'win32' ? '\\' : '/'
 
 function validateAdapters(config: ResolvedViteLinkConfig): string[] {
   const errors: string[] = []
@@ -146,13 +140,4 @@ function validateAssets(config: ResolvedViteLinkConfig): string[] {
     }
   }
   return errors
-}
-
-function isAbsoluteOrParentPath(path: string): boolean {
-  const normalized = path.replaceAll('\\', '/')
-  return (
-    normalized.startsWith('/') ||
-    /^[A-Za-z]:/.test(normalized) ||
-    normalized.split('/').includes('..')
-  )
 }

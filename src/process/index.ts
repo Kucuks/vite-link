@@ -1,4 +1,5 @@
 export * from './child-runner'
+export * from './env-watch'
 export * from './restart-controller'
 export * from './signals'
 export * from './protocol'

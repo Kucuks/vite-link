@@ -117,17 +117,18 @@ export function renderMarkdown(result: ComparisonResult): string {
       false,
     ),
   ]
+  const nestLabel = result.workload.nestBuilder === 'swc' ? 'Vanilla Nest (SWC)' : 'Vanilla Nest'
   return [
-    '# Vite Link vs vanilla Nest',
+    `# Vite Link vs ${nestLabel.toLowerCase()}`,
     '',
     `Generated: ${result.generatedAt}`,
     '',
-    '| Metric | Vite Link | Vanilla Nest | Vite Link delta |',
+    `| Metric | Vite Link | ${nestLabel} | Vite Link delta |`,
     '| --- | ---: | ---: | ---: |',
     ...rows,
     '',
     `Workload: ${result.workload.featureModules} feature modules; ${result.workload.buildRepetitions} build, ${result.workload.startupRepetitions} production startup, ${result.workload.devStartupRepetitions} dev startup and ${result.workload.devEditRepetitions} dev edit repetitions; Node ${result.identity.node}; ${result.identity.platform}.`,
-    `HTTP sample: ${metrics.httpParity.viteLink.totalRequests.toLocaleString('en-US')} Vite Link requests and ${metrics.httpParity.nestVanilla.totalRequests.toLocaleString('en-US')} vanilla Nest requests; ${metrics.httpParity.viteLink.failures + metrics.httpParity.nestVanilla.failures} total failures.`,
+    `HTTP sample: ${metrics.httpParity.viteLink.totalRequests.toLocaleString('en-US')} Vite Link requests and ${metrics.httpParity.nestVanilla.totalRequests.toLocaleString('en-US')} ${nestLabel.toLowerCase()} requests; ${metrics.httpParity.viteLink.failures + metrics.httpParity.nestVanilla.failures} total failures.`,
     '',
     `Boundary: ${result.claimBoundary}`,
   ].join('\n')

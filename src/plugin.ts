@@ -20,9 +20,11 @@ export function viteLink(options: ViteLinkOptions = {}): ViteLinkPluginOption {
     enforce: 'pre',
     __viteLink: { options },
 
-    async config(_, env) {
+    async config(userConfig, env) {
+      const effectiveOptions =
+        !options.root && userConfig.root ? { ...options, root: userConfig.root } : options
       resolvedConfig = resolveViteLinkConfig(
-        options,
+        effectiveOptions,
         env.command === 'build' ? 'production' : 'development',
         env.mode,
       )
@@ -37,7 +39,6 @@ export function viteLink(options: ViteLinkOptions = {}): ViteLinkPluginOption {
 
     async buildStart() {
       emittedOutputs.clear()
-      if (process.env.VITE_LINK_CLI_COMMAND === 'dev') return
 
       const resolved = await (resolvedConfig ??= resolveViteLinkConfig(options, 'production'))
       if (!resolved.diagnostics.enabled) return
@@ -46,7 +47,7 @@ export function viteLink(options: ViteLinkOptions = {}): ViteLinkPluginOption {
         resolved,
         resolvedViteConfig?.define ? { define: resolvedViteConfig.define } : undefined,
       )
-      reportDiagnostics(diagnostics)
+      reportDiagnostics(diagnostics, { silent: resolved.logLevel === 'silent' })
 
       if (
         shouldFailDiagnostics(diagnostics, {
@@ -75,6 +76,9 @@ export function viteLink(options: ViteLinkOptions = {}): ViteLinkPluginOption {
     },
 
     configureServer(server) {
+      server.config.logger.warn(
+        '[vite-link] Running `vite` dev server directly does not start the managed Node child process. Use `vite-link dev` for backend development.',
+      )
       server.watcher.on('change', (file) => {
         if (file.endsWith('.ts')) return
         server.config.logger.info(`[vite-link] asset/source changed: ${file}`)

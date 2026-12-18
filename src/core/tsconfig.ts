@@ -1,7 +1,6 @@
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, resolve } from 'node:path'
-import ts from 'typescript'
-import { fileExists } from './fs'
+import { fileExists, parseJsonc, readText } from './fs'
 
 export interface TsconfigReadResult {
   path: string
@@ -16,12 +15,23 @@ export async function readTsconfig(path: string): Promise<TsconfigReadResult> {
 }
 
 async function readTsconfigJson(path: string): Promise<Record<string, unknown>> {
-  const result = ts.readConfigFile(path, ts.sys.readFile)
-  if (result.error) {
-    const message = ts.flattenDiagnosticMessageText(result.error.messageText, '\n')
-    throw new Error(`Failed to read tsconfig ${path}: ${message}`)
+  let text: string
+  try {
+    text = await readText(path)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    throw new Error(`Failed to read tsconfig ${path}: ${message}`, { cause: error })
   }
-  return result.config as Record<string, unknown>
+  try {
+    const parsed = parseJsonc<unknown>(text)
+    if (!isPlainObject(parsed)) {
+      throw new Error('tsconfig root must be a JSON object')
+    }
+    return parsed
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    throw new Error(`Failed to read tsconfig ${path}: ${message}`, { cause: error })
+  }
 }
 
 async function mergeExtends(
@@ -34,8 +44,13 @@ async function mergeExtends(
   }
   seen.add(path)
 
-  const extensions = normalizeExtends(json.extends)
-  if (extensions.length === 0) return normalizePathSensitiveOptions(path, json)
+  const configDir = dirname(path)
+  const normalizedCurrent = normalizePathSensitiveOptions(
+    path,
+    expandConfigDir(json, configDir) as Record<string, unknown>,
+  )
+  const extensions = normalizeExtends(normalizedCurrent.extends)
+  if (extensions.length === 0) return normalizedCurrent
 
   let mergedBase: Record<string, unknown> = {}
   for (const extension of extensions) {
@@ -46,10 +61,10 @@ async function mergeExtends(
 
     const baseJson = await readTsconfigJson(basePath)
     const merged = await mergeExtends(basePath, baseJson, new Set(seen))
-    mergedBase = deepMerge(mergedBase, merged)
+    mergedBase = mergeTsconfigObjects(mergedBase, merged)
   }
-  const merged = deepMerge(mergedBase, { ...json, extends: undefined })
-  return normalizePathSensitiveOptions(path, merged)
+
+  return mergeTsconfigObjects(mergedBase, { ...normalizedCurrent, extends: undefined })
 }
 
 function normalizeExtends(value: unknown): string[] {
@@ -87,19 +102,59 @@ async function resolveExtends(path: string, ext: string): Promise<string | undef
   return undefined
 }
 
+function expandConfigDir(value: unknown, configDir: string): unknown {
+  if (typeof value === 'string') {
+    return value.includes('${configDir}') ? value.replaceAll('${configDir}', configDir) : value
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => expandConfigDir(item, configDir))
+  }
+  if (isPlainObject(value)) {
+    const output: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(value)) {
+      output[key] = expandConfigDir(entry, configDir)
+    }
+    return output
+  }
+  return value
+}
+
 function normalizePathSensitiveOptions(
   path: string,
   json: Record<string, unknown>,
 ): Record<string, unknown> {
   const compilerOptions = getCompilerOptions(json)
-  const output = { ...json, compilerOptions: { ...compilerOptions } }
-  const normalized = output.compilerOptions as Record<string, unknown>
+  if (Object.keys(compilerOptions).length === 0) return json
 
-  if (typeof normalized.baseUrl === 'string' && !isAbsolute(normalized.baseUrl)) {
-    normalized.baseUrl = resolve(dirname(path), normalized.baseUrl)
+  const configDir = dirname(path)
+  const normalized: Record<string, unknown> = { ...compilerOptions }
+  const resolvedBaseUrl =
+    typeof normalized.baseUrl === 'string'
+      ? isAbsolute(normalized.baseUrl)
+        ? normalized.baseUrl
+        : resolve(configDir, normalized.baseUrl)
+      : undefined
+
+  if (resolvedBaseUrl) {
+    normalized.baseUrl = resolvedBaseUrl
   }
 
-  return output
+  if (isPlainObject(normalized.paths)) {
+    const pathsBase = resolvedBaseUrl ?? configDir
+    const resolvedPaths: Record<string, unknown> = {}
+    for (const [alias, targets] of Object.entries(normalized.paths)) {
+      if (Array.isArray(targets) && targets.every((item) => typeof item === 'string')) {
+        resolvedPaths[alias] = targets.map((target) =>
+          isAbsolute(target) ? resolve(target) : resolve(pathsBase, target),
+        )
+      } else {
+        resolvedPaths[alias] = targets
+      }
+    }
+    normalized.paths = resolvedPaths
+  }
+
+  return { ...json, compilerOptions: normalized }
 }
 
 export function getCompilerOptions(tsconfig: Record<string, unknown>): Record<string, unknown> {
@@ -124,28 +179,28 @@ export function getTsconfigPaths(tsconfig: Record<string, unknown>): Record<stri
 export function getBaseUrl(tsconfig: Record<string, unknown>, tsconfigPath: string): string {
   const options = getCompilerOptions(tsconfig)
   const baseUrl = options.baseUrl
-  if (typeof baseUrl === 'string')
+  if (typeof baseUrl === 'string') {
     return isAbsolute(baseUrl) ? baseUrl : resolve(dirname(tsconfigPath), baseUrl)
+  }
   return dirname(tsconfigPath)
 }
 
-function deepMerge(
-  a: Record<string, unknown>,
-  b: Record<string, unknown>,
+function mergeTsconfigObjects(
+  base: Record<string, unknown>,
+  override: Record<string, unknown>,
 ): Record<string, unknown> {
-  const result: Record<string, unknown> = { ...a }
-
-  for (const [key, value] of Object.entries(b)) {
+  const result: Record<string, unknown> = { ...base }
+  for (const [key, value] of Object.entries(override)) {
     if (value === undefined) continue
-
-    const current = result[key]
-    if (isPlainObject(current) && isPlainObject(value)) {
-      result[key] = deepMerge(current, value)
+    if (key === 'compilerOptions' && isPlainObject(result[key]) && isPlainObject(value)) {
+      // TypeScript replaces compilerOptions.paths wholesale when redefined in a child tsconfig.
+      result[key] = { ...result[key], ...value }
+    } else if (isPlainObject(result[key]) && isPlainObject(value)) {
+      result[key] = mergeTsconfigObjects(result[key], value)
     } else {
       result[key] = value
     }
   }
-
   return result
 }
 

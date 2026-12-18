@@ -1,9 +1,10 @@
 import { resolve } from 'node:path'
 import type { UserConfig } from 'vite'
 import type { Diagnostic, ResolvedViteLinkConfig } from '../types'
-import { fileExists, readText } from '../core/fs'
-import { getCompilerOptions } from '../core/tsconfig'
+import { createExternalPredicate } from '../config/vite'
 import { looksLikeSecretName } from '../core/env-policy'
+import { fileExists, readText, stripJsonComments } from '../core/fs'
+import { getCompilerOptions } from '../core/tsconfig'
 
 const NATIVE_DEPENDENCIES = [
   'bcrypt',
@@ -36,6 +37,10 @@ function checkViteDefine(config: ResolvedViteLinkConfig, viteConfig?: UserConfig
   const define = viteConfig?.define
   if (!define) return []
 
+  const secretPolicy = {
+    allowInline: config.env.allowInline,
+    secretPatterns: config.env.secretPatterns,
+  }
   const diagnostics: Diagnostic[] = []
   for (const [key, value] of Object.entries(define)) {
     if (key === 'process.env' || key === 'globalThis.process.env' || key === 'import.meta.env') {
@@ -47,7 +52,7 @@ function checkViteDefine(config: ResolvedViteLinkConfig, viteConfig?: UserConfig
       })
     } else if (
       config.env.forbidInlineSecrets &&
-      (isSecretDefineKey(key) || hasSecretNamedProperty(value))
+      (isSecretDefineKey(key, secretPolicy) || hasSecretNamedProperty(value, secretPolicy))
     ) {
       diagnostics.push({
         code: 'VITE_DEFINE_SECRET_INLINED',
@@ -60,12 +65,18 @@ function checkViteDefine(config: ResolvedViteLinkConfig, viteConfig?: UserConfig
   return diagnostics
 }
 
-function isSecretDefineKey(key: string): boolean {
+function isSecretDefineKey(
+  key: string,
+  policy: { allowInline: string[]; secretPatterns: Array<string | RegExp> },
+): boolean {
   const match = /^(?:(?:globalThis\.)?process\.env|import\.meta\.env)\.(.+)$/.exec(key)
-  return match !== null && looksLikeSecretName(match[1] ?? '')
+  return match !== null && looksLikeSecretName(match[1] ?? '', policy)
 }
 
-function hasSecretNamedProperty(value: unknown): boolean {
+function hasSecretNamedProperty(
+  value: unknown,
+  policy: { allowInline: string[]; secretPatterns: Array<string | RegExp> },
+): boolean {
   let candidate = value
   if (typeof value === 'string' && value.trimStart().startsWith('{')) {
     try {
@@ -82,7 +93,7 @@ function hasSecretNamedProperty(value: unknown): boolean {
     if (!isRecord(current) || seen.has(current)) continue
     seen.add(current)
     for (const [key, child] of Object.entries(current)) {
-      if (looksLikeSecretName(key)) return true
+      if (looksLikeSecretName(key, policy)) return true
       if (isRecord(child)) pending.push(child)
     }
   }
@@ -119,18 +130,22 @@ function checkTsconfig(config: ResolvedViteLinkConfig): Diagnostic[] {
 }
 
 async function checkEntry(config: ResolvedViteLinkConfig): Promise<Diagnostic[]> {
-  if (!(await fileExists(config.entry))) {
-    return [
-      {
+  const missing: Diagnostic[] = []
+  const entries = Object.values(config.entries)
+  const checked = new Set<string>()
+  for (const entryPath of entries) {
+    if (checked.has(entryPath)) continue
+    checked.add(entryPath)
+    if (!(await fileExists(entryPath))) {
+      missing.push({
         code: 'ENTRY_NOT_FOUND',
         severity: 'fatal',
-        file: config.entry,
-        message: `Entry file not found: ${config.entry}`,
-      },
-    ]
+        file: entryPath,
+        message: `Entry file not found: ${entryPath}`,
+      })
+    }
   }
-
-  return []
+  return missing
 }
 
 function checkPackage(config: ResolvedViteLinkConfig): Diagnostic[] {
@@ -140,36 +155,48 @@ function checkPackage(config: ResolvedViteLinkConfig): Diagnostic[] {
       ? config.packageJson.optionalDependencies
       : {}),
   }
+  const isExternal = createExternalPredicate(config)
 
   return NATIVE_DEPENDENCIES.filter(
-    (dependency) =>
-      dependency in dependencies && !config.external.alwaysExternal.includes(dependency),
+    (dependency) => dependency in dependencies && !isExternal(dependency),
   ).map((dependency) => ({
     code: 'NATIVE_DEP_NOT_EXTERNAL',
     severity: 'warn',
     file: config.packageJsonPath,
-    message: `Native or binary dependency "${dependency}" should stay external.`,
-    hint: 'Add it to `external.alwaysExternal` to avoid broken native binary resolution.',
+    message: `Native or binary dependency "${dependency}" is configured to be bundled instead of kept external.`,
+    hint: 'Keep it external via `external.alwaysExternal` and remove it from `external.noExternal` / `external.exclude`.',
   }))
 }
 
 function checkEnvInlining(config: ResolvedViteLinkConfig): Diagnostic[] {
   if (!config.env.forbidInlineSecrets) return []
-  return config.env.inline.filter(looksLikeSecretName).map((key) => ({
-    code: 'ENV_INLINE_SECRET_BLOCKED',
-    severity: 'error',
-    message: `Environment variable "${key}" looks secret-like and must not be inlined into the bundle.`,
-    hint: 'Keep secrets runtime-only through process.env. Inline only safe constants such as NODE_ENV.',
-  }))
+  const policy = {
+    allowInline: config.env.allowInline,
+    secretPatterns: config.env.secretPatterns,
+  }
+  return config.env.inline
+    .filter((key) => looksLikeSecretName(key, policy))
+    .map((key) => ({
+      code: 'ENV_INLINE_SECRET_BLOCKED',
+      severity: 'error',
+      message: `Environment variable "${key}" looks secret-like and must not be inlined into the bundle.`,
+      hint: 'Keep secrets runtime-only through process.env. Inline only safe constants such as NODE_ENV.',
+    }))
 }
 
 async function checkViteConfigText(config: ResolvedViteLinkConfig): Promise<Diagnostic[]> {
   const diagnostics: Diagnostic[] = []
-  for (const file of ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs']) {
-    const path = resolve(config.root, file)
+  const candidates = config.configFile
+    ? [config.configFile]
+    : ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs'].map((file) =>
+        resolve(config.root, file),
+      )
+
+  for (const path of candidates) {
     if (!(await fileExists(path))) continue
-    const text = await readText(path)
-    if (/['"]process\.env['"]\s*:\s*JSON\.stringify\(process\.env\)/.test(text)) {
+    const raw = await readText(path)
+    const stripped = stripJsonComments(raw)
+    if (/['"]process\.env['"]\s*:\s*JSON\.stringify\(process\.env\)/.test(stripped)) {
       diagnostics.push({
         code: 'PROCESS_ENV_INLINED',
         severity: 'fatal',

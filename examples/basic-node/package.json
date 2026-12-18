@@ -1,0 +1,15 @@
+{
+  "name": "vite-link-basic-node-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite-link dev",
+    "build": "vite-link build --parallel",
+    "start": "node --enable-source-maps dist/main.mjs"
+  },
+  "devDependencies": {
+    "vite-link": "file:../..",
+    "typescript": ">=5.6.0 <8",
+    "vite": ">=8.0.0 <9"
+  }
+}

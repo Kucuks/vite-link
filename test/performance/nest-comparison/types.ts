@@ -1,6 +1,7 @@
 import type { Samples } from '../statistics'
 
 export type Variant = 'viteLink' | 'nestVanilla'
+export type NestBaselineBuilder = 'tsc' | 'swc'
 
 export interface CommandSpec {
   command: string
@@ -38,6 +39,8 @@ export interface Comparison<T> {
 
 export interface BenchmarkOptions {
   featureModules: number
+  nestBuilder: NestBaselineBuilder
+  parallelBuild: boolean
   buildRepetitions: number
   startupRepetitions: number
   devStartupRepetitions: number
@@ -71,6 +74,8 @@ export interface ComparisonResult {
   workload: {
     featureModules: number
     sourceFilesPerVariant: number
+    nestBuilder?: NestBaselineBuilder
+    parallelBuild?: boolean
     buildRepetitions: number
     startupRepetitions: number
     devStartupRepetitions: number

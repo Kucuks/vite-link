@@ -5,25 +5,49 @@ import type { ResolvedViteLinkConfig } from '../types'
 export interface BuildValidationResult {
   entry: string
   size: number
+  entries?: Array<{ name: string; entry: string; size: number }>
 }
 
 export async function validateBuildOutput(
   config: ResolvedViteLinkConfig,
 ): Promise<BuildValidationResult> {
-  const entry = resolve(config.root, config.build.outDir, config.build.entryFileName)
+  const entryKeys = Object.keys(config.entries)
+  const multiEntry = entryKeys.length > 1
+  const expectedFiles = multiEntry
+    ? entryKeys.map((name) => ({
+        name,
+        file: resolve(
+          config.root,
+          config.build.outDir,
+          config.build.entryFileName.replaceAll('[name]', name),
+        ),
+      }))
+    : [
+        {
+          name: 'main',
+          file: resolve(config.root, config.build.outDir, config.build.entryFileName),
+        },
+      ]
 
-  try {
-    const info = await stat(entry)
-    if (!info.isFile()) throw new Error(`Build entry is not a file: ${entry}`)
-    if (info.size === 0) throw new Error(`Build entry is empty: ${entry}`)
-    return { entry, size: info.size }
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Build entry')) throw error
-    throw new Error(
-      `Expected build entry was not emitted: ${entry}. Check build.entryFileName, build.format and Vite output settings.`,
-      {
-        cause: error,
-      },
-    )
-  }
+  const validated = await Promise.all(
+    expectedFiles.map(async ({ name, file }) => {
+      try {
+        const info = await stat(file)
+        if (!info.isFile()) throw new Error(`Build entry is not a file: ${file}`)
+        if (info.size === 0) throw new Error(`Build entry is empty: ${file}`)
+        return { name, entry: file, size: info.size }
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith('Build entry')) throw error
+        throw new Error(
+          `Expected build entry was not emitted: ${file}. Check build.entryFileName, build.format and Vite output settings.`,
+          { cause: error },
+        )
+      }
+    }),
+  )
+
+  const primary = validated[0] as { name: string; entry: string; size: number }
+  return multiEntry
+    ? { entry: primary.entry, size: primary.size, entries: validated }
+    : { entry: primary.entry, size: primary.size }
 }

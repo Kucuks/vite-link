@@ -145,23 +145,24 @@ describe('asset pipeline', () => {
     },
   )
 
-  it.runIf(process.platform !== 'win32')(
-    'rejects asset targets that traverse an output-directory symlink',
-    async () => {
-      const root = await createFixture()
-      const externalRoot = await createFixture()
-      await mkdir(join(root, 'src/linked'), { recursive: true })
-      await mkdir(join(root, 'dist'), { recursive: true })
-      await writeFile(join(root, 'src/linked/public.txt'), 'public')
-      await symlink(externalRoot, join(root, 'dist/linked'))
-      const config = await resolveViteLinkConfig({
-        root,
-        assets: [{ include: ['src/**/*.txt'], base: 'src', outDir: 'dist' }],
-      })
+  it('rejects asset targets that traverse an output-directory symlink', async () => {
+    const root = await createFixture()
+    const externalRoot = await createFixture()
+    await mkdir(join(root, 'src/linked'), { recursive: true })
+    await mkdir(join(root, 'dist'), { recursive: true })
+    await writeFile(join(root, 'src/linked/public.txt'), 'public')
+    await symlink(
+      externalRoot,
+      join(root, 'dist/linked'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    )
+    const config = await resolveViteLinkConfig({
+      root,
+      assets: [{ include: ['src/**/*.txt'], base: 'src', outDir: 'dist' }],
+    })
 
-      await expect(copyAssets(config)).rejects.toThrow(/outside its output directory/)
-    },
-  )
+    await expect(copyAssets(config)).rejects.toThrow(/outside its output directory/)
+  })
 
   it('rejects asset watch roots outside the project root', async () => {
     const root = await createFixture()

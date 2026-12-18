@@ -1,8 +1,9 @@
-import chokidar from 'chokidar'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import type { FSWatcher } from 'chokidar'
 import type { ResolvedViteLinkConfig } from '../types'
 import { TaskQueue } from '../core/concurrency'
 import { toPosixPath } from '../core/fs'
+import { isOutside } from '../core/path-safety'
 import { collectEmittedOutputPaths, copyChangedAsset } from './copy'
 
 export interface AssetWatcher {
@@ -18,16 +19,15 @@ export function watchAssets(
 ): AssetWatcher | undefined {
   if (config.assets.length === 0) return undefined
 
-  const watcher = chokidar.watch(getAssetWatchRoots(config), {
-    ignoreInitial: true,
-    ignored: (path) => isIgnoredWatchPath(config, path),
-    followSymlinks: false,
-  })
+  // Validate watch roots synchronously before launching Chokidar asynchronously.
+  const watchRoots = getAssetWatchRoots(config)
   const pending = new Map<string, Promise<void>>()
   const queue = new TaskQueue(ASSET_WATCH_CONCURRENCY)
-  const ready = new Promise<void>((resolveReady) => watcher.once('ready', resolveReady))
+  let watcher: FSWatcher | undefined
+  let closed = false
 
   const handle = (file: string) => {
+    if (closed) return
     const absolute = isAbsolute(file) ? file : resolve(config.root, file)
     const previous = pending.get(absolute) ?? Promise.resolve()
     let task: Promise<void>
@@ -35,8 +35,9 @@ export function watchAssets(
       .catch(() => {})
       .then(() =>
         queue.add(async () => {
+          if (closed) return
           const result = await copyChangedAsset(config, absolute, protectedOutputs)
-          if (result.restart) await onRestartRequired(absolute)
+          if (result.restart && !closed) await onRestartRequired(absolute)
         }),
       )
       .catch(onError)
@@ -46,15 +47,38 @@ export function watchAssets(
     pending.set(absolute, task)
   }
 
-  watcher.on('add', handle)
-  watcher.on('change', handle)
-  watcher.on('unlink', handle)
-  watcher.on('error', onError)
+  const ready = (async () => {
+    const { default: chokidar } = await import('chokidar')
+    if (closed) return
+    const instance = chokidar.watch(watchRoots, {
+      ignoreInitial: true,
+      ignored: (path) => isIgnoredWatchPath(config, path),
+      followSymlinks: false,
+    })
+    watcher = instance
+    instance.on('add', handle)
+    instance.on('change', handle)
+    instance.on('unlink', handle)
+    instance.on('error', onError)
+    await new Promise<void>((resolveReady) => {
+      if (closed) {
+        resolveReady()
+        return
+      }
+      instance.once('ready', resolveReady)
+    })
+    if (closed) {
+      await instance.close()
+    }
+  })()
+  void ready.catch(() => {})
 
   return {
     ready,
     async close() {
-      await watcher.close()
+      closed = true
+      await ready.catch(() => {})
+      await watcher?.close()
       await Promise.allSettled(pending.values())
       await queue.onIdle()
     },
@@ -77,14 +101,6 @@ export function getAssetWatchRoots(config: ResolvedViteLinkConfig): string[] {
   return [...roots]
 }
 
-function isOutside(relativePath: string): boolean {
-  return (
-    relativePath === '..' ||
-    relativePath.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) ||
-    isAbsolute(relativePath)
-  )
-}
-
 const ASSET_WATCH_CONCURRENCY = 16
 
 function getStaticWatchParent(pattern: string): string {
@@ -105,5 +121,5 @@ function isIgnoredWatchPath(config: ResolvedViteLinkConfig, path: string): boole
 
   const outDir = resolve(config.root, config.build.outDir)
   const outputRelative = relative(outDir, path)
-  return outputRelative === '' || (!outputRelative.startsWith('..') && !isAbsolute(outputRelative))
+  return outputRelative === '' || !isOutside(outputRelative)
 }

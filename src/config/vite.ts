@@ -1,24 +1,33 @@
-import { resolve } from 'node:path'
-import { loadEnv, type UserConfig } from 'vite'
-import { createTsconfigPathResolverPlugin } from '../core/alias'
+import { isAbsolute, resolve } from 'node:path'
+import { loadEnv, type Alias, type UserConfig } from 'vite'
+import { compileTsconfigAliases, createTsconfigPathResolverPlugin } from '../core/alias'
+import { looksLikeSecretName } from '../core/env-policy'
 import { createPatternMatcher, matchesPattern } from '../core/match'
 import type { ResolvedViteLinkConfig } from '../types'
-import { looksLikeSecretName } from '../core/env-policy'
 
 export function createViteInlineConfig(
   config: ResolvedViteLinkConfig,
   options: { includeAdapterPlugins?: boolean } = {},
 ): UserConfig {
   const format: 'es' | 'cjs' = config.build.format === 'esm' ? 'es' : 'cjs'
-  const externalPredicate = createExternalPredicate(config)
+  const externalOption = createRolldownExternalOption(config)
   const ssrExternal = [...config.external.include, ...config.external.alwaysExternal].filter(
     (pattern): pattern is string =>
       typeof pattern === 'string' &&
       !matchesPattern(pattern, config.external.noExternal) &&
       !matchesPattern(pattern, config.external.exclude),
   )
+
+  const compiledAliases: { aliases: Alias[]; hasMultiTargetPaths: boolean } = config.tsconfigPaths
+    ? compileTsconfigAliases(config.tsconfigRaw, config.tsconfig)
+    : { aliases: [], hasMultiTargetPaths: false }
+
+  const entryKeys = Object.keys(config.entries)
+  const multiEntry = entryKeys.length > 1
   const bundlerOptions = {
-    external: externalPredicate,
+    ...(multiEntry ? { input: config.entries } : {}),
+    ...(config.tsconfigPaths ? { tsconfig: config.tsconfig } : {}),
+    external: externalOption,
     output: {
       format,
       entryFileNames: config.build.entryFileName,
@@ -31,7 +40,9 @@ export function createViteInlineConfig(
     root: config.root,
     clearScreen: config.clearScreen,
     plugins: [
-      createTsconfigPathResolverPlugin(config.tsconfigRaw, config.tsconfig),
+      ...(config.tsconfigPaths && compiledAliases.hasMultiTargetPaths
+        ? [createTsconfigPathResolverPlugin(config.tsconfigRaw, config.tsconfig)]
+        : []),
       ...(options.includeAdapterPlugins === false
         ? []
         : config.adapters.flatMap((adapter) => adapter.plugins?.(config) ?? [])),
@@ -39,6 +50,7 @@ export function createViteInlineConfig(
     appType: 'custom',
     resolve: {
       dedupe: config.monorepo.dedupe,
+      ...(compiledAliases.aliases.length > 0 ? { alias: compiledAliases.aliases } : {}),
     },
     ssr: {
       target: 'node',
@@ -47,7 +59,7 @@ export function createViteInlineConfig(
     },
     define: createEnvDefine(config),
     build: {
-      ssr: config.entry,
+      ssr: multiEntry ? true : config.entry,
       outDir: resolve(config.root, config.build.outDir),
       emptyOutDir: config.build.emptyOutDir,
       sourcemap: config.build.sourcemap,
@@ -59,6 +71,59 @@ export function createViteInlineConfig(
   }
 }
 
+/**
+ * Compile externalization rules to Rust-native RegExp patterns whenever possible to avoid
+ * crossing the Rolldown Rust <-> JS N-API boundary on every module import.
+ */
+function createRolldownExternalOption(
+  config: ResolvedViteLinkConfig,
+): Array<string | RegExp> | ((id: string) => boolean) {
+  const blockers = [...config.external.exclude, ...config.external.noExternal]
+  const rawExternal = [...config.external.include, ...config.external.alwaysExternal]
+
+  if (blockers.length === 0) {
+    return compileStaticExternals(rawExternal)
+  }
+
+  const hasRegexExternal = rawExternal.some((item) => item instanceof RegExp)
+  const hasSubpathBlocker = blockers.some(
+    (item) =>
+      item instanceof RegExp ||
+      (typeof item === 'string' &&
+        rawExternal.some(
+          (ext) => typeof ext === 'string' && item !== ext && item.startsWith(`${ext}/`),
+        )),
+  )
+
+  if (!hasRegexExternal && !hasSubpathBlocker) {
+    const filtered = rawExternal.filter(
+      (item): item is string => typeof item === 'string' && !matchesPattern(item, blockers),
+    )
+    return compileStaticExternals(filtered)
+  }
+
+  return createExternalPredicate(config)
+}
+
+function compileStaticExternals(patterns: Array<string | RegExp>): Array<string | RegExp> {
+  const seen = new Set<string>()
+  const output: Array<string | RegExp> = []
+  for (const pattern of patterns) {
+    if (typeof pattern === 'string') {
+      if (seen.has(pattern)) continue
+      seen.add(pattern)
+      output.push(new RegExp(`^${escapeRegex(pattern)}(?:/|$)`))
+    } else {
+      output.push(pattern)
+    }
+  }
+  return output
+}
+
+function escapeRegex(input: string): string {
+  return input.replace(/[|\\{}()[\]^$+?.*]/g, '\\$&')
+}
+
 export function createExternalPredicate(config: ResolvedViteLinkConfig) {
   const isExcluded = createPatternMatcher(config.external.exclude)
   const isNoExternal = createPatternMatcher(config.external.noExternal)
@@ -66,7 +131,15 @@ export function createExternalPredicate(config: ResolvedViteLinkConfig) {
   const isIncluded = createPatternMatcher(config.external.include)
 
   return (id: string): boolean => {
-    if (id.startsWith('.') || id.startsWith('/') || id.startsWith('\0')) return false
+    if (
+      id.startsWith('.') ||
+      id.startsWith('/') ||
+      id.startsWith('\0') ||
+      isAbsolute(id) ||
+      /^[A-Za-z]:[\\/]/.test(id)
+    ) {
+      return false
+    }
     if (isExcluded(id)) return false
     if (isNoExternal(id)) return false
     if (isAlwaysExternal(id)) return true
@@ -82,11 +155,15 @@ function createEnvDefine(config: ResolvedViteLinkConfig): Record<string, string>
     define['process.env.NODE_ENV'] = 'process.env.NODE_ENV'
   }
 
+  const secretPolicy = {
+    allowInline: config.env.allowInline,
+    secretPatterns: config.env.secretPatterns,
+  }
   const inlineKeys = config.env.inline.filter(
     (key) =>
       key.length > 0 &&
       !(config.env.keepRuntime && key === 'NODE_ENV') &&
-      !(config.env.forbidInlineSecrets && looksLikeSecretName(key)),
+      !(config.env.forbidInlineSecrets && looksLikeSecretName(key, secretPolicy)),
   )
   const env = inlineKeys.length > 0 ? loadEnv(config.mode, config.root, inlineKeys) : {}
 

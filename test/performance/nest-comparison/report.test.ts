@@ -32,6 +32,14 @@ describe('Nest comparison report', () => {
       '| Clean production build p50 | 100 ms | 110 ms | inconclusive (CV 20% / 5%) |',
     )
   })
+
+  it('labels SWC baseline comparisons explicitly', () => {
+    const result = createResult()
+    result.workload.nestBuilder = 'swc'
+
+    const markdown = renderMarkdown(result)
+    expect(markdown).toContain('| Metric | Vite Link | Vanilla Nest (SWC) | Vite Link delta |')
+  })
 })
 
 function createResult(): ComparisonResult {

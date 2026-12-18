@@ -1,4 +1,3 @@
-import { dirname, resolve } from 'node:path'
 import { findUp, readJson } from './fs'
 
 export async function readNearestPackageJson(root: string): Promise<{
@@ -33,8 +32,4 @@ export function getPackageType(pkg: Record<string, unknown>): 'module' | 'common
   if (type === 'module') return 'module'
   if (type === 'commonjs') return 'commonjs'
   return undefined
-}
-
-export function resolvePackageRoot(packageJsonPath: string | undefined, fallback: string): string {
-  return packageJsonPath ? dirname(packageJsonPath) : resolve(fallback)
 }

@@ -1,9 +1,7 @@
 name: CI
 
+# Passive / manual trigger only (automatic push and pull_request triggers disabled)
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:

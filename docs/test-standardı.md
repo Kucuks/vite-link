@@ -20,15 +20,15 @@ Bu belge ortak teknik test standardıdır. Resmî kaynak bağlantıları araç d
 
 Değişen davranışın sahibini, etkilenen sözleşmeyi ve doğrudan tüketicilerini belirle. En dar güvenilir katmanda mevcut testi kullan veya güçlendir; eksik risk için test ekle. Her küçük diff için yeni test dosyası açma.
 
-| Risk / değişiklik                                   | Beklenen test kapsamı                                                                                                                                          |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| İş kuralı, parser, serializer, state machine        | Normal sonuç; boş/geçersiz girdiler; sınır değerleri; izin verilen durum geçişleri; anlamlı invariant'lar.                                                     |
-| Public API, paket export'u, event veya UI davranışı | Yeni/değişen sözleşmenin gözlenebilir sonucu; belgelenmiş default ve hata davranışı; etkilenen consumer.                                                       |
-| Auth, yetki, tenant, dosya/komut sınırı             | Yetkili başarı; yetkisiz/yanlış tenant/yanlış resource reddi; stale/replay; doğrulama ve secret sızıntısı sınırları. UI'nin gizli olması yetki testi değildir. |
-| Veri, queue, eşzamanlılık, realtime                 | Kalıcı etki; tekrar/duplicate; transaction/yarım hata; yarış; timeout/cancel; reconnect ve temizlik.                                                           |
-| Veri/şema göçü                                      | Temsilî eski veri ve eski/yeni consumer; tekrar çalıştırma; kesinti ve kısmi uygulama; beklenen veri korunumu; gerekiyorsa gerçek restore readback.            |
-| Dağıtılabilir paket, native veya release            | Üretilmiş gerçek artifact'ın tüketimi; desteklenen ortam uyumu; başlatma/kapatma; değişen update/rollback yolu.                                                |
-| Performans açısından kritik yol                     | Önceden tanımlı veri/yük, ortam ve baseline ile ölçülen regresyon; kullanıcıya etkisi olan kaynak ve süre göstergeleri.                                        |
+| Risk / değişiklik | Beklenen test kapsamı |
+| --- | --- |
+| İş kuralı, parser, serializer, state machine | Normal sonuç; boş/geçersiz girdiler; sınır değerleri; izin verilen durum geçişleri; anlamlı invariant'lar. |
+| Public API, paket export'u, event veya UI davranışı | Yeni/değişen sözleşmenin gözlenebilir sonucu; belgelenmiş default ve hata davranışı; etkilenen consumer. |
+| Auth, yetki, tenant, dosya/komut sınırı | Yetkili başarı; yetkisiz/yanlış tenant/yanlış resource reddi; stale/replay; doğrulama ve secret sızıntısı sınırları. UI'nin gizli olması yetki testi değildir. |
+| Veri, queue, eşzamanlılık, realtime | Kalıcı etki; tekrar/duplicate; transaction/yarım hata; yarış; timeout/cancel; reconnect ve temizlik. |
+| Veri/şema göçü | Temsilî eski veri ve eski/yeni consumer; tekrar çalıştırma; kesinti ve kısmi uygulama; beklenen veri korunumu; gerekiyorsa gerçek restore readback. |
+| Dağıtılabilir paket, native veya release | Üretilmiş gerçek artifact'ın tüketimi; desteklenen ortam uyumu; başlatma/kapatma; değişen update/rollback yolu. |
+| Performans açısından kritik yol | Önceden tanımlı veri/yük, ortam ve baseline ile ölçülen regresyon; kullanıcıya etkisi olan kaynak ve süre göstergeleri. |
 
 Sonuç, yalnız “hata vermedi”, “200 döndü”, “buton var” veya “mock çağrıldı” olmamalı; ilgili output, görünür durum, kayıt veya yan etkiyi doğrulamalıdır. Beklenen reddi doğrulayan negatif test başarılı bir test olabilir.
 
@@ -38,13 +38,13 @@ Küçük metin/stil değişikliği veya özel implementation refactor'u, mevcut 
 
 **Katman** ne kadar sistemin birlikte çalıştığını; **yüzey** hangi girişten davranışa erişildiğini; **ortam** hangi runtime/bağımlılığın gerçek olduğunu anlatır. Örneğin `integration / API / gerçek Nest test uygulaması + izole Mongo + mail double` ile `unit / API service / mock repository` farklı kanıtlardır. API, CLI ve Agent adları tek başına test katmanı değildir.
 
-| Katman      | Ne kanıtlar?                                                                                                               |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Unit        | İzole kural, algoritma veya owner davranışı; kontrollü clock/random/dependency.                                            |
-| Component   | Public props/model/events/slots, DOM sonucu ve lifecycle; gerekli child etkileşimi.                                        |
-| Contract    | Girdi/çıktı, hata kodu, event/ABI/export ve uyumluluk sınırı. Mock contract, gerçek provider kabulü değildir.              |
-| Integration | Birden fazla gerçek owner/adaptörün birlikte çalışması; kullanılan double açıkça belirtilir.                               |
-| E2E         | Gerçek kullanıcı/consumer girişinden sonuç ve gerekli kalıcı etkiye kadar seçilmiş akış. Local E2E üretim kabulü değildir. |
+| Katman | Ne kanıtlar? |
+| --- | --- |
+| Unit | İzole kural, algoritma veya owner davranışı; kontrollü clock/random/dependency. |
+| Component | Public props/model/events/slots, DOM sonucu ve lifecycle; gerekli child etkileşimi. |
+| Contract | Girdi/çıktı, hata kodu, event/ABI/export ve uyumluluk sınırı. Mock contract, gerçek provider kabulü değildir. |
+| Integration | Birden fazla gerçek owner/adaptörün birlikte çalışması; kullanılan double açıkça belirtilir. |
+| E2E | Gerçek kullanıcı/consumer girişinden sonuç ve gerekli kalıcı etkiye kadar seçilmiş akış. Local E2E üretim kabulü değildir. |
 
 Bir senaryo farklı browser, runtime veya retry'da çalıştırıldığında koşu sayısı artar; tekil senaryo sayısı çoğalmaz. Aynı assertion'ı farklı katmanlara ancak her katman ayrı bir hata sınırını yakalıyorsa taşı.
 
@@ -69,16 +69,16 @@ Performans kabulünde yük, veri boyutu, donanım/runtime, warmup, ölçüm penc
 
 Test, test ettiği davranışın gerçek kaynak sahibine aittir. Monorepo kökü yalnız repo araçları ve gerçek çapraz sahip akışları için kullanılır; bütün uygulama testleri oraya yığılmaz. Alt klasörü ancak ölçek veya fixture ayrımı gerektiriyorsa aç.
 
-| Sahip / profil        | Yerleşim                                                                                                                                                                          |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TS uygulaması         | `apps/<app>/test/`; kapsam ayrımı gerektiğinde `test/unit/<owner>/`, `test/integration/<owner>/`, `test/e2e/<journey>/`. API unit için `apps/api/test/unit/<src-relative-path>/`. |
-| TS workspace paketi   | `packages/<package>/test/`; bağımsız engine/adaptör paketi kendi package sınırına göre sahiplenir.                                                                                |
-| Repo script'i         | `test/scripts/`; script'in üretim klasörüne yeni test ekleme.                                                                                                                     |
-| Browser akışı         | Mevcut owner config'i: örneğin Lafla `apps/web/test/e2e/`, Laflex merkezi `e2e/`. Yeni paralel E2E ağacı açma.                                                                    |
-| Fixture/helper        | Aynı test owner'ında `fixtures/`, `factories/`, `helpers/` veya mevcut eşdeğeri; test dışı production dependency yapma.                                                           |
-| Rust                  | Unit: ilgili modülde `#[cfg(test)] mod tests`; integration: ilgili crate'in `tests/`; public örnek: uygun doctest. TS `test/` kuralı Cargo'ya zorlanmaz.                          |
-| Python                | Mevcut pytest/import düzenini koru; yeni ayrı test ağacı için yaygın `tests/test_<behavior>.py` kullanılabilir. Python'a TS klasör zorunluluğu yoktur.                            |
-| Yerleşik farklı proje | Mevcut `tests/` veya script yanı test düzeni otomatik taşınmaz; mevcut test rehberinde kısa istisna veya sahibi belli geçiş gerekir.                                              |
+| Sahip / profil | Yerleşim |
+| --- | --- |
+| TS uygulaması | `apps/<app>/test/`; kapsam ayrımı gerektiğinde `test/unit/<owner>/`, `test/integration/<owner>/`, `test/e2e/<journey>/`. API unit için `apps/api/test/unit/<src-relative-path>/`. |
+| TS workspace paketi | `packages/<package>/test/`; bağımsız engine/adaptör paketi kendi package sınırına göre sahiplenir. |
+| Repo script'i | `test/scripts/`; script'in üretim klasörüne yeni test ekleme. |
+| Browser akışı | Mevcut owner config'i: örneğin Lafla `apps/web/test/e2e/`, Laflex merkezi `e2e/`. Yeni paralel E2E ağacı açma. |
+| Fixture/helper | Aynı test owner'ında `fixtures/`, `factories/`, `helpers/` veya mevcut eşdeğeri; test dışı production dependency yapma. |
+| Rust | Unit: ilgili modülde `#[cfg(test)] mod tests`; integration: ilgili crate'in `tests/`; public örnek: uygun doctest. TS `test/` kuralı Cargo'ya zorlanmaz. |
+| Python | Mevcut pytest/import düzenini koru; yeni ayrı test ağacı için yaygın `tests/test_<behavior>.py` kullanılabilir. Python'a TS klasör zorunluluğu yoktur. |
+| Yerleşik farklı proje | Mevcut `tests/` veya script yanı test düzeni otomatik taşınmaz; mevcut test rehberinde kısa istisna veya sahibi belli geçiş gerekir. |
 
 Yeni TS sahipleri için tekil `test/` tercih edilir; bu evrensel dil standardı değildir. Her katman için boş klasör açma. Mevcut `src/*.spec.ts` gibi farklı keşif düzenini yerel rehberde belirt. Taşıma gerekiyorsa runner discovery, import/alias, tsconfig ve CI aynı değişiklikte uyarlanır; kaynak koduna dokunmadan dosya taşımak yeterli değildir. [Rust test organization](https://doc.rust-lang.org/book/ch11-03-test-organization.html), [pytest good practices](https://pytest.org/en/stable/explanation/goodpractices.html).
 
@@ -143,16 +143,16 @@ CI aynı lock/toolchain, runner discovery ve gerekli fixture sözleşmesini tük
 
 ## 8. Sonuç, kanıt ve Status
 
-| Durum     | Anlam / kabul etkisi                                                                                                                |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `PASS`    | İlgili koşuda gereken assertion'lar, doğru scope/ortamda başarılı; yalnız o sınırın kabulü.                                         |
-| `FAIL`    | Beklenen gözlenebilir sonuç sağlanmadı veya test altyapısı koşarken hata verdi; ürün kusuru olduğu ayrıca incelenir.                |
-| `BLOCKED` | Gerekli prerequisite/yetki/ortam yok; ilgili kabul sağlanmadı, engel ve yeniden açma koşulu belli.                                  |
-| `NOT_RUN` | Çalıştırılmadı; örneğin kullanıcı duraklatması. Testin yazılmış olması sonucu değiştirmez.                                          |
-| `SKIPPED` | Runner vakayı atladı; required vaka için PASS değildir.                                                                             |
-| `N/A`     | Bu profil/risk uygulanmıyor; somut gerekçe ve sahip belirtilir. Eksik araç N/A değildir.                                            |
-| `STALE`   | Eski sonuç artık gereken source/artifact/config/fixture sınırını temsil etmiyor; geçerlilik durumu, yeni execution sonucu değildir. |
-| `FLAKY`   | Aynı amaç için tutarsız sonuç veya ilk denemede fail, retry'da pass; güvenilirlik durumu. Required kabulü kapatmaz.                 |
+| Durum | Anlam / kabul etkisi |
+| --- | --- |
+| `PASS` | İlgili koşuda gereken assertion'lar, doğru scope/ortamda başarılı; yalnız o sınırın kabulü. |
+| `FAIL` | Beklenen gözlenebilir sonuç sağlanmadı veya test altyapısı koşarken hata verdi; ürün kusuru olduğu ayrıca incelenir. |
+| `BLOCKED` | Gerekli prerequisite/yetki/ortam yok; ilgili kabul sağlanmadı, engel ve yeniden açma koşulu belli. |
+| `NOT_RUN` | Çalıştırılmadı; örneğin kullanıcı duraklatması. Testin yazılmış olması sonucu değiştirmez. |
+| `SKIPPED` | Runner vakayı atladı; required vaka için PASS değildir. |
+| `N/A` | Bu profil/risk uygulanmıyor; somut gerekçe ve sahip belirtilir. Eksik araç N/A değildir. |
+| `STALE` | Eski sonuç artık gereken source/artifact/config/fixture sınırını temsil etmiyor; geçerlilik durumu, yeni execution sonucu değildir. |
+| `FLAKY` | Aynı amaç için tutarsız sonuç veya ilk denemede fail, retry'da pass; güvenilirlik durumu. Required kabulü kapatmaz. |
 
 Execution sonucu, kanıtın güncelliği ve güvenilirliği ayrı tutulur. Aynı sözleşmenin eski PASS ve yeni FAIL'i tek “sonunda geçti” kaydında eritilmez. Auto-retrying assertion'ın beklenen async durumu gözlemesi ile bütün testi tekrar koşmak farklıdır. [Playwright retry sınıflaması](https://playwright.dev/docs/test-retries), [failOnFlakyTests](https://playwright.dev/docs/api/class-testconfig#test-config-fail-on-flaky-tests).
 

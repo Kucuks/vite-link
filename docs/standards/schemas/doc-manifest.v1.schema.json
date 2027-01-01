@@ -1,0 +1,1367 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kucuks:schema:doc-manifest:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "schemaVersion",
+    "project",
+    "profile",
+    "standard",
+    "language",
+    "docsSurface",
+    "entrypoints"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "kucuks.doc.manifest.v1"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "project": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "profile": {
+      "enum": [
+        "S",
+        "M",
+        "L"
+      ]
+    },
+    "assetRepoOnly": {
+      "type": "boolean",
+      "default": false
+    },
+    "publicPackageReadme": {
+      "type": "boolean",
+      "default": false
+    },
+    "starterManifest": {
+      "type": "string",
+      "minLength": 1
+    },
+    "standard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "docStandardVersion",
+        "docStandardMode",
+        "testStandardVersion",
+        "testStandardMode"
+      ],
+      "dependentRequired": {
+        "engStandardMode": [
+          "engStandardVersion"
+        ],
+        "engStandardVersion": [
+          "engStandardMode"
+        ]
+      },
+      "properties": {
+        "docStandardVersion": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "docStandardMode": {
+          "enum": [
+            "reference-only",
+            "verbatim-copy"
+          ]
+        },
+        "docStandardPath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "docStandardSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "testStandardVersion": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "testStandardMode": {
+          "enum": [
+            "reference-only",
+            "verbatim-copy"
+          ]
+        },
+        "testStandardPath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "testStandardSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "engStandardVersion": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "engStandardMode": {
+          "enum": [
+            "reference-only",
+            "verbatim-copy"
+          ]
+        },
+        "engStandardPath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "engStandardSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "testStandardMode"
+            ],
+            "properties": {
+              "testStandardMode": {
+                "const": "verbatim-copy"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "testStandardPath",
+              "testStandardSha256"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "docStandardMode"
+            ],
+            "properties": {
+              "docStandardMode": {
+                "const": "verbatim-copy"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "docStandardPath",
+              "docStandardSha256"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "engStandardMode"
+            ],
+            "properties": {
+              "engStandardMode": {
+                "const": "verbatim-copy"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "engStandardPath",
+              "engStandardSha256"
+            ]
+          }
+        }
+      ]
+    },
+    "language": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "internal"
+      ],
+      "properties": {
+        "internal": {
+          "enum": [
+            "en",
+            "tr"
+          ]
+        },
+        "readme": {
+          "enum": [
+            "en",
+            "tr"
+          ]
+        },
+        "public": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+          }
+        },
+        "extra": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "glob",
+              "lang"
+            ],
+            "properties": {
+              "glob": {
+                "type": "string",
+                "minLength": 1
+              },
+              "lang": {
+                "enum": [
+                  "en",
+                  "tr",
+                  "bilingual"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "docsSurface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "internal-ops",
+            "repo-developer",
+            "public-ladoc-portal"
+          ]
+        },
+        "contentRoot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "publicRoot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ladocConfig": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contractCheckCommand": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generatedRoutePrefixes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        },
+        "generatedRoutesFile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "compiledArtifacts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "docsGraphPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "llmsTxtDir": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "none"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "contentRoot"
+                  ]
+                },
+                {
+                  "required": [
+                    "publicRoot"
+                  ]
+                },
+                {
+                  "required": [
+                    "ladocConfig"
+                  ]
+                },
+                {
+                  "required": [
+                    "contractCheckCommand"
+                  ]
+                },
+                {
+                  "required": [
+                    "generatedRoutePrefixes"
+                  ]
+                },
+                {
+                  "required": [
+                    "generatedRoutesFile"
+                  ]
+                },
+                {
+                  "required": [
+                    "compiledArtifacts"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "internal-ops",
+                  "repo-developer",
+                  "public-ladoc-portal"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "contentRoot"
+            ]
+          }
+        }
+      ]
+    },
+    "entrypoints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "type": "string",
+          "minLength": 1
+        },
+        "readme": {
+          "type": "string",
+          "minLength": 1
+        },
+        "readIndex": {
+          "type": "string",
+          "minLength": 1
+        },
+        "areas": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verification": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verificationQueue": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "extraManagedDocGlobs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "agentPointers": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "CLAUDE.md",
+          ".cursor/rules/kucuks-pointer.mdc"
+        ]
+      }
+    },
+    "subProducts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "root",
+          "agentsFile",
+          "language",
+          "profile",
+          "testStandardMode"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "root": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agentsFile": {
+            "type": "string",
+            "minLength": 1
+          },
+          "language": {
+            "enum": [
+              "en",
+              "tr"
+            ]
+          },
+          "profile": {
+            "enum": [
+              "S",
+              "M",
+              "L"
+            ]
+          },
+          "pointerOnly": {
+            "type": "boolean",
+            "default": false
+          },
+          "testStandardMode": {
+            "enum": [
+              "inherit-root",
+              "verbatim-copy",
+              "reference-only"
+            ]
+          },
+          "testStandardPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "testStandardSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "readRoot": {
+            "type": "string",
+            "minLength": 1
+          },
+          "areasFile": {
+            "type": "string",
+            "minLength": 1
+          },
+          "docsRoot": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "testStandardMode"
+              ],
+              "properties": {
+                "testStandardMode": {
+                  "const": "verbatim-copy"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "testStandardPath",
+                "testStandardSha256"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "profile"
+              ],
+              "properties": {
+                "profile": {
+                  "enum": [
+                    "M",
+                    "L"
+                  ]
+                }
+              },
+              "not": {
+                "required": [
+                  "pointerOnly"
+                ],
+                "properties": {
+                  "pointerOnly": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "readRoot",
+                "areasFile"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "allowedSubdirAgents": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "corpusExclusions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "inertUpstreamCorpora": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "glob",
+          "lockfile",
+          "reason"
+        ],
+        "properties": {
+          "glob": {
+            "type": "string",
+            "minLength": 2
+          },
+          "lockfile": {
+            "type": "string",
+            "minLength": 2
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10
+          }
+        }
+      }
+    },
+    "securitySyntheticFixtures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 2
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10
+          }
+        }
+      }
+    },
+    "allowedOperationalEmails": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "files",
+          "reason"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "pattern": "^[^\\s@]+@[^\\s@]+\\.[A-Za-z]{2,}$"
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 5
+          }
+        }
+      }
+    },
+    "allowedOperationalEmailDomains": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "files",
+          "reason"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "pattern": "^[a-z0-9.-]+\\.[a-z]{2,}$"
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 5
+          }
+        }
+      }
+    },
+    "allowedLocalPathLiterals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pattern",
+          "files",
+          "reason"
+        ],
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "minLength": 2
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 5
+          }
+        }
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agentsMaxLines": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 120
+        },
+        "agentsMaxBytes": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 9350
+        },
+        "readmeMaxLines": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 500
+        },
+        "readIndexMaxLines": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 50
+        },
+        "agentSheetMaxLines": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 65
+        },
+        "sessionStartupMaxBytes": {
+          "type": "integer",
+          "minimum": 4000,
+          "maximum": 17600
+        },
+        "maxSingleDocBytes": {
+          "type": "integer",
+          "minimum": 8192,
+          "maximum": 262144
+        }
+      }
+    },
+    "antiSlopTier": {
+      "enum": [
+        "tier-a",
+        "tier-a-and-b"
+      ],
+      "default": "tier-a"
+    },
+    "doNotLoad": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "archive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "roots",
+        "optional"
+      ],
+      "properties": {
+        "roots": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "path"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^\\.\\./archive/[a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)*$"
+              },
+              "historical": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "mapFile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "optional": {
+          "const": true
+        }
+      }
+    },
+    "grounding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "builtin": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "paths",
+              "package-scripts",
+              "cargo",
+              "pyproject",
+              "go-mod"
+            ]
+          }
+        },
+        "adapters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "command"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "command": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "envPass": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "options": {
+                "type": "object"
+              },
+              "timeoutMs": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 60000
+              }
+            }
+          }
+        }
+      }
+    },
+    "customGates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "protocol",
+          "command",
+          "purpose"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "protocol": {
+            "enum": [
+              "adapter-v1",
+              "exit-code"
+            ]
+          },
+          "command": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "envPass": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "options": {
+            "type": "object"
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 5
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 120000
+          }
+        }
+      }
+    },
+    "staleTokens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "reason"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 2
+          },
+          "regex": {
+            "type": "boolean"
+          },
+          "allowedFiles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 5
+          }
+        }
+      }
+    },
+    "compat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "legacyPaths": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "retireBy": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "legacyPaths"
+            ]
+          },
+          "then": {
+            "required": [
+              "retireBy"
+            ]
+          }
+        }
+      ]
+    },
+    "exemptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule",
+          "path",
+          "reason",
+          "owner",
+          "reviewBy"
+        ],
+        "properties": {
+          "rule": {
+            "enum": [
+              "KDOC-002",
+              "KDOC-007",
+              "KDOC-008",
+              "KDOC-009",
+              "KDOC-011",
+              "KDOC-017"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "not": {
+              "pattern": "\\*\\*"
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 2
+          },
+          "reviewBy": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "not": {
+          "required": [
+            "publicPackageReadme"
+          ],
+          "properties": {
+            "publicPackageReadme": {
+              "const": true
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "budgets": {
+            "properties": {
+              "readmeMaxLines": {
+                "maximum": 120
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "language"
+        ],
+        "properties": {
+          "language": {
+            "required": [
+              "internal"
+            ],
+            "properties": {
+              "internal": {
+                "const": "en"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "budgets": {
+            "properties": {
+              "sessionStartupMaxBytes": {
+                "maximum": 16000
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "const": "S"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "docsSurface": {
+            "properties": {
+              "mode": {
+                "not": {
+                  "const": "public-ladoc-portal"
+                }
+              }
+            }
+          },
+          "entrypoints": {
+            "required": [
+              "readme"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "readIndex"
+                  ]
+                },
+                {
+                  "required": [
+                    "areas"
+                  ]
+                },
+                {
+                  "required": [
+                    "verification"
+                  ]
+                },
+                {
+                  "required": [
+                    "verificationQueue"
+                  ]
+                }
+              ]
+            }
+          },
+          "budgets": {
+            "properties": {
+              "agentsMaxLines": {
+                "maximum": 80
+              },
+              "agentsMaxBytes": {
+                "maximum": 4950
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "const": "S"
+          }
+        },
+        "not": {
+          "required": [
+            "assetRepoOnly"
+          ],
+          "properties": {
+            "assetRepoOnly": {
+              "const": true
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "entrypoints": {
+            "required": [
+              "readme",
+              "agents"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile",
+          "language"
+        ],
+        "properties": {
+          "profile": {
+            "const": "S"
+          },
+          "language": {
+            "required": [
+              "internal"
+            ],
+            "properties": {
+              "internal": {
+                "const": "en"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "budgets": {
+            "properties": {
+              "agentsMaxBytes": {
+                "maximum": 4500
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "const": "M"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "assetRepoOnly"
+          ],
+          "properties": {
+            "assetRepoOnly": {
+              "const": true
+            }
+          }
+        },
+        "properties": {
+          "standard": {
+            "properties": {
+              "testStandardMode": {
+                "const": "verbatim-copy"
+              }
+            }
+          },
+          "entrypoints": {
+            "required": [
+              "agents",
+              "readme",
+              "readIndex",
+              "areas"
+            ]
+          },
+          "budgets": {
+            "properties": {
+              "agentsMaxLines": {
+                "maximum": 100
+              },
+              "agentsMaxBytes": {
+                "maximum": 7150
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile",
+          "language"
+        ],
+        "properties": {
+          "profile": {
+            "const": "M"
+          },
+          "language": {
+            "required": [
+              "internal"
+            ],
+            "properties": {
+              "internal": {
+                "const": "en"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "budgets": {
+            "properties": {
+              "agentsMaxBytes": {
+                "maximum": 6500
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "const": "L"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "assetRepoOnly"
+          ],
+          "properties": {
+            "assetRepoOnly": {
+              "const": true
+            }
+          }
+        },
+        "properties": {
+          "standard": {
+            "properties": {
+              "testStandardMode": {
+                "const": "verbatim-copy"
+              }
+            }
+          },
+          "entrypoints": {
+            "required": [
+              "agents",
+              "readme",
+              "readIndex",
+              "areas",
+              "verification",
+              "verificationQueue"
+            ]
+          },
+          "budgets": {
+            "properties": {
+              "agentsMaxLines": {
+                "maximum": 120
+              },
+              "agentsMaxBytes": {
+                "maximum": 9350
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "profile",
+          "language"
+        ],
+        "properties": {
+          "profile": {
+            "const": "L"
+          },
+          "language": {
+            "required": [
+              "internal"
+            ],
+            "properties": {
+              "internal": {
+                "const": "en"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "budgets": {
+            "properties": {
+              "agentsMaxBytes": {
+                "maximum": 8500
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kucuks:schema:doc-context:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "schemaVersion",
+    "query",
+    "baseDocs",
+    "matchedAreas",
+    "deduplicatedDocs",
+    "unownedPaths",
+    "fanoutWarning",
+    "totalEstimatedBytes",
+    "startupBudgetBytes",
+    "budgetStatus"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "kucuks.doc.context.v1"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "query": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "baseDocs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "bytes"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "content": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "matchedAreas": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "owner",
+          "docs",
+          "triggeredCompanions",
+          "skills",
+          "verification",
+          "authority"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1
+          },
+          "docs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "heading": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "maxLines": {
+                  "type": "integer",
+                  "minimum": 10
+                }
+              }
+            }
+          },
+          "triggeredCompanions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "whenGlob",
+                "reason",
+                "docs"
+              ],
+              "properties": {
+                "whenGlob": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "docs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "verification": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "runner",
+                "command",
+                "prerequisite"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "runner": {
+                  "enum": [
+                    "bun",
+                    "npm",
+                    "cargo",
+                    "python",
+                    "go",
+                    "powershell",
+                    "pwsh",
+                    "node",
+                    "just",
+                    "msvc",
+                    "raw"
+                  ]
+                },
+                "cwd": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "script": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "file": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "command": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "prerequisite": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "authority": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "deduplicatedDocs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "bytes"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "heading": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "content": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "unownedPaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "fanoutWarning": {
+      "type": "boolean"
+    },
+    "totalEstimatedBytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "startupBudgetBytes": {
+      "type": "integer",
+      "minimum": 1000
+    },
+    "budgetStatus": {
+      "enum": [
+        "OK",
+        "OVER_BUDGET"
+      ]
+    }
+  }
+}

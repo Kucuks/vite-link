@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kucuks:schema:doc-archive-move-result:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "schemaVersion",
+    "status",
+    "dryRun",
+    "archiveMapUpdated",
+    "filesMoved",
+    "bytesMoved"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "kucuks.doc.archive-move-result.v1"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "status": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "BLOCKED"
+      ]
+    },
+    "dryRun": {
+      "type": "boolean"
+    },
+    "receiptPath": {
+      "type": "string",
+      "minLength": 1
+    },
+    "archiveMapUpdated": {
+      "type": "boolean"
+    },
+    "filesMoved": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytesMoved": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "errorCode": {
+      "enum": [
+        "KDOC-019",
+        "KDOC-020",
+        "KDOC-021"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "PASS"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "receiptPath"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "FAIL",
+              "BLOCKED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "errorCode",
+          "message"
+        ]
+      }
+    }
+  ]
+}
